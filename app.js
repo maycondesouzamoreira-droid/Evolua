@@ -20,7 +20,7 @@ const ic = n => `<svg class="i" viewBox="0 0 24 24" aria-hidden="true">${IC[n]}<
 const SO = !!window.EVOLUA_LOCAL // versão independente: dados no aparelho; IA só com a chave da pessoa
 const SI = () => SO && !window.EVOLUA_IA.tem() // sem IA
 let db, sample, lim = null, podeGravar = null, foods = [], porId = new Map(), rascunhoFoto = null, ctl = null, chatCtl = null, parcial = ''
-const D = { pessoas: null, refs: [], treinos: [], pesos: [], agua: [], plano: null, dieta: null, conversa: null, alimentos: [] }
+const D = { pessoas: null, refs: [], treinos: [], pesos: [], agua: [], plano: null, dieta: null, conversa: null, avals: [], alimentos: [] }
 let ui = { pid: LS.get('pid'), tab: 'hoje', data: null, sheet: null, chat: '' }
 const eu = () => D.pessoas?.find(p => p.id === ui.pid)
 const hoje = () => C.dia(), data = () => ui.data || hoje()
@@ -53,7 +53,7 @@ const erroIA = e => MSG[e?.code] || 'Algo falhou ao falar com a IA. Tente de nov
 let subs = []
 function assina() {
   subs.forEach(f => f()); subs = []
-  Object.assign(D, { refs: [], treinos: [], pesos: [], agua: [], plano: null, dieta: null, conversa: null })
+  Object.assign(D, { refs: [], treinos: [], pesos: [], agua: [], plano: null, dieta: null, conversa: null, avals: [] })
   if (!ui.pid) return
   const b = base(), desde = C.somaDias(hoje(), -60), err = () => toast('A conexão com os dados caiu. Recarregue o app.')
   const col = (q, k) => subs.push(q.onSnapshot(s => { D[k] = s.docs.map(d => ({ ...d.data(), id: d.id })); pinta() }, err))
@@ -62,6 +62,7 @@ function assina() {
   col(db.collection(b + '/treinos').orderBy('data', 'desc').limit(300), 'treinos')
   col(db.collection(b + '/pesos').orderBy('data', 'desc').limit(400), 'pesos')
   col(db.collection(b + '/agua').where('data', '>=', desde), 'agua')
+  col(db.collection(b + '/avaliacoes').orderBy('data', 'desc').limit(60), 'avals')
   doc('planos/treino', 'plano'); doc('planos/dieta', 'dieta'); doc('conversas/atual', 'conversa')
 }
 
@@ -108,6 +109,7 @@ function pinta() {
   main.scrollTop = chat && pinta.fim ? 1e9 : y; pinta.fim = false
   if (ui.tab === 'evolucao') desenha()
   if (chat) pintaChat()
+  clearTimeout(semanal.t); semanal.t = setTimeout(semanal, 1500)
 }
 main.addEventListener('focusout', () => setTimeout(() => suja && pinta(), 0))
 
@@ -134,17 +136,55 @@ ${SI() ? `<div class="cta so"><button class="go" data-a="refeicao" data-x="busca
 <div class="w">${avisoGravar() ? '<div class="sec">' + avisoGravar() + '</div>' : ''}
 <section class="sec"><header><h2>Refeições</h2></header>${rs.map(r => { const s = C.soma(r.itens || []).t; return `<button class="li" data-a="abrirRef" data-x="${esc(r.id)}"><span class="t"><b>${esc(r.tipo)}</b> <small>${esc(r.hora)}</small><p class="mut">${esc((r.itens || []).map(i => i.n).join(', '))}</p></span><span class="num">${f0(s.kcal)} kcal</span></button>` }).join('') || `<p class="mut">Nada registrado neste dia. ${SI() ? 'Toque em Registrar refeição e busque o que comeu.' : 'Tire uma foto do prato ou descreva o que comeu.'}</p>`}
 ${!rs.length && doDia(C.somaDias(d, -1)).length ? '<p><button data-a="copiarOntem">Repetir refeições do dia anterior</button></p>' : ''}</section>
-<section class="sec"><header><h2>Água</h2><span class="num">${f1(agua / 1000)} L</span></header><div class="row"><button data-a="agua" data-x="250">+ 250 ml</button><button data-a="agua" data-x="500">+ 500 ml</button><button class="txt" data-a="agua" data-x="-250" ${agua ? '' : 'disabled'}>Tirar 250 ml</button></div></section>
+${blocoAval(d, rs, tr)}<section class="sec"><header><h2>Água</h2><span class="num">${f1(agua / 1000)} L</span></header><div class="row"><button data-a="agua" data-x="250">+ 250 ml</button><button data-a="agua" data-x="500">+ 500 ml</button><button class="txt" data-a="agua" data-x="-250" ${agua ? '' : 'disabled'}>Tirar 250 ml</button></div></section>
 <section class="sec"><header><h2>Treino</h2></header>${tr.map(liTreino).join('') || proximo()}</section>
 <section class="sec"><header><h2>Micronutrientes</h2></header>${m ? micros(S, m) : ''}</section><div style="height:24px"></div></div>`
 }
+// ---------- acompanhamento do personal ----------
+const ACO = () => !!sample && !SI(), avalDe = id => D.avals.find(a => a.id === id), avaliando = new Set()
+const segunda = d => C.somaDias(d, -((C.deStr(d).getDay() + 6) % 7))
+const textoAval = a => `<div style="white-space:pre-wrap;overflow-wrap:anywhere">${rico(a.t)}</div>`
+function blocoAval(d, rs, tr) {
+  if (!ACO()) return ''
+  const a = avalDe('d' + d), s = D.avals.find(x => x.tipo === 'semana' && !x.visto), busy = avaliando.has('d' + d), mud = a && a.base !== baseDia(d)
+  if (!a && !s && !rs.length && !tr.length) return ''
+  return `<section class="sec"><header><h2>Seu personal</h2></header><div class="g">${s ? `<div class="box g"><h3>Sua semana de ${curta(s.ini)}</h3>${textoAval(s)}<div><button class="go" data-a="vistaSemana" data-x="${esc(s.id)}">Entendi</button></div></div>` : ''}
+${a ? `<div class="box">${textoAval(a)}</div>` : ''}${busy ? '<p class="mut" role="status">O personal está avaliando seu dia…</p>' : (!a && (rs.length || tr.length)) || mud ? `<div><button data-a="avaliarDia">${a ? 'Avaliar de novo' : d === hoje() ? 'Avaliar meu dia' : 'Avaliar este dia'}</button></div>` : ''}</div></section>`
+}
+const baseDia = d => JSON.stringify([doDia(d).map(r => [r.id, C.soma(r.itens || []).t.kcal | 0]), D.treinos.filter(t => t.data === d).map(t => [t.id, t.ex.length])])
+const PEDE = {
+  treino: t => `Avalie o treino que a pessoa acabou de registrar, em até 90 palavras. Compare com os treinos anteriores do mesmo nome e exercícios e com a ficha. Diga o que foi bem, o que faltou e a carga ou repetição sugerida para a próxima vez nos exercícios principais. Só sugira subir carga se ela completou o alvo em todas as séries. Sem saudação.\nTREINO: ${t.data} ${t.nome}: ${t.ex.map(e => `${e.n}${e.alvo ? ` (alvo ${e.alvo})` : ''} ${e.sets.map(s => `${s.kg || 0}kg×${s.reps}`).join('/')}`).join('; ')}${t.obs ? `\nObservação da pessoa: """${t.obs.slice(0, 500)}"""` : ''}`,
+  dia: d => `Avalie a alimentação e o treino do dia ${d}${d === hoje() ? `, que ainda não acabou (são ${hora()})` : ''}, em até 100 palavras. Compare com as metas, aponte o principal acerto e o principal ajuste e sugira algo concreto para ${d === hoje() ? 'o resto do dia' : 'os próximos dias'}, respeitando as restrições. Sem saudação.`,
+  semana: ini => `Avalie a semana de ${ini} a ${C.somaDias(ini, 6)}, em até 170 palavras. Considere só esses dias. Cubra: treinos feitos em relação à meta, evolução de carga, média de calorias e proteína nos dias com registro em relação às metas, e peso. Se você já deu orientações antes, diga se foram seguidas. Termine com até 3 focos para esta semana. Se houver poucos registros, diga isso em vez de tirar conclusões. Sem saudação.`
+}
+async function avalia(tipo, x) {
+  const id = tipo === 'treino' ? 't' + x.id : tipo === 'dia' ? 'd' + x : 's' + x
+  if (!ACO() || avaliando.has(id)) return null
+  const pid = ui.pid, extra = tipo === 'dia' ? { base: baseDia(x) } : tipo === 'semana' ? { ini: x } : {}
+  avaliando.add(id); pinta()
+  try {
+    const r = await sample([{ role: 'user', content: REGRAS + contexto(tipo === 'dia' ? 7 : 14) + '\n\nPEDIDO: ' + PEDE[tipo](x) }], SO ? { effort: 'medium' } : { cache: false })
+    const t = r.text.trim().slice(0, 4000); if (!t) throw { code: 'refused' }
+    return await grava(`pessoas/${pid}/avaliacoes/${id}`, { tipo, data: tipo === 'treino' ? x.data : tipo === 'dia' ? x : hoje(), t, ...extra }) && ui.pid === pid ? id : null
+  } finally { avaliando.delete(id); pinta() }
+}
+// Uma vez por semana, ao abrir o app, avalia a semana que passou
+const tentou = new Set()
+function semanal() {
+  if (!ACO() || !autoAval() || !eu() || !sample || !navigator.onLine) return
+  const ini = C.somaDias(segunda(hoje()), -7), fim = C.somaDias(ini, 6), k = ui.pid + ini, na = x => x.data >= ini && x.data <= fim
+  if (tentou.has(k) || avalDe('s' + ini) || !(new Set(D.refs.filter(na).map(x => x.data)).size >= 3 || D.treinos.some(na))) return
+  tentou.add(k); avalia('semana', ini).then(ok => ok && !ui.sheet && toast('O personal avaliou sua semana.', 'Ver', () => acoes.tab('hoje'))).catch(() => {})
+}
+// No Claude, só depois que a pessoa já autorizou a IA uma vez
+const autoAval = () => (LS.get('auto') ?? true) && (SO || !!LS.get('iaok'))
 function micros(S, m) {
   return `<div class="mi">${C.NUT.slice(4).map(([k, n, u]) => {
     const l = C.LIMITE[k], q = S.t[k] / m[k], f = S.falta[k]
     return `<div><div class="row sb"><span>${n}</span><span>${l ? 'até ' : ''}<b>${fx(S.t[k])}</b> / ${f0(m[k]) === '1' ? f1(m[k]) : fx(m[k])} ${u}</span></div><div class="bar"><i class="${l ? q > 1 ? 'over' : 'lim' : ''}" style="width:${Math.min(100, q * 100)}%"></i></div>${l && q > 1 ? '<small>Acima do limite</small>' : f ? `<small>Sem dado em ${f} de ${S.n} ${S.n > 1 ? 'alimentos' : 'alimento'}</small>` : ''}</div>`
   }).join('')}</div><details id="dmic"><summary>De onde vêm estes números</summary><div class="g mut"><p>Os alimentos usam a Tabela Brasileira de Composição de Alimentos (TACO, Unicamp). ${SI() ? 'O que não está nela você cadastra pelo rótulo.' : 'Quando um alimento não está nela, a IA estima e o item aparece como estimativa.'}</p><p>Onde falta dado, o total real pode ser maior. O sódio não inclui o sal que você põe no preparo, a menos que registre o sal. A tabela não traz vitamina D, B12 e folato.</p><p>As referências são para adultos saudáveis (DRI, dos Estados Unidos) e o limite de sódio é o da OMS.</p></div></details>`
 }
-const liTreino = t => { const n = t.ex.reduce((a, e) => a + e.sets.length, 0); return `<button class="li" data-a="abrirTreino" data-x="${esc(t.id)}"><span class="t"><b>${esc(t.nome)}</b> <small>${esc(curta(t.data))}</small><p class="mut">${esc(t.ex.map(e => e.n).join(', '))}</p></span><span class="num">${n} ${n === 1 ? 'série' : 'séries'}</span></button>` }
+const liTreino = t => { const n = t.ex.reduce((a, e) => a + e.sets.length, 0); return `<button class="li" data-a="abrirTreino" data-x="${esc(t.id)}"><span class="t"><b>${esc(t.nome)}</b> <small>${esc(curta(t.data))}</small><p class="mut">${esc(t.ex.map(e => e.n).join(', '))}</p></span><span class="num">${n} ${n === 1 ? 'série' : 'séries'}${avalDe('t' + t.id) ? '<br><small style="font:600 13px Figtree,system-ui">Avaliado</small>' : ''}</span></button>` }
 function idxProx() {
   const ds = D.plano?.dias || [], u = D.treinos.find(t => ds.some(x => x.nome === t.nome))
   return u ? (ds.findIndex(x => x.nome === u.nome) + 1) % ds.length : 0
@@ -215,7 +255,7 @@ function telaPersonal() {
   const rs = D.dieta?.refeicoes || [], tot = C.soma(rs.flatMap(r => r.itens)).t, m = metas()?.m
   return `<div class="w"><section class="sec"><header><h1 style="font-size:32px">Seu personal</h1>${D.conversa?.msgs?.length ? '<button class="txt" data-a="limparChat">Limpar</button>' : ''}</header>
 <p class="mut">Personal e nutricionista virtual com inteligência artificial. Ele vê seu perfil, suas refeições e seus treinos. Não substitui médico, nutricionista ou educador físico.</p>
-<details id="ddieta"><summary>${rs.length ? 'Meu cardápio' : 'Criar um cardápio'}</summary><div class="box g">${rs.length ? rs.map((r, i) => `<div><div class="row sb"><h3>${esc(r.nome)}</h3><button data-a="usarCardapio" data-x="${i}">Registrar</button></div><p>${r.itens.map(x => `${esc(x.n)} (${f0(x.g)} g)`).join(', ')}</p>${r.troca ? `<p class="mut">Troca: ${esc(r.troca)}</p>` : ''}</div>`).join('') + `<p><b>Total do dia:</b> ${f0(tot.kcal)} kcal, ${f0(tot.p)} g de proteína, ${f0(tot.c)} g de carboidrato e ${f0(tot.f)} g de gordura. <span class="mut">Sua meta: ${f0(m?.kcal)} kcal e ${f0(m?.p)} g de proteína.</span></p>` : '<p>O personal monta um dia de refeições com as suas metas, preferências e restrições.</p>'}<div><button data-a="gerarDieta" id="bdieta">${rs.length ? 'Gerar outro cardápio' : 'Criar cardápio'}</button></div></div></details></section>
+<details id="ddieta"><summary>${rs.length ? 'Meu cardápio' : 'Criar um cardápio'}</summary><div class="box g">${rs.length ? rs.map((r, i) => `<div><div class="row sb"><h3>${esc(r.nome)}</h3><button data-a="usarCardapio" data-x="${i}">Registrar</button></div><p>${r.itens.map(x => `${esc(x.n)} (${f0(x.g)} g)`).join(', ')}</p>${r.troca ? `<p class="mut">Troca: ${esc(r.troca)}</p>` : ''}</div>`).join('') + `<p><b>Total do dia:</b> ${f0(tot.kcal)} kcal, ${f0(tot.p)} g de proteína, ${f0(tot.c)} g de carboidrato e ${f0(tot.f)} g de gordura. <span class="mut">Sua meta: ${f0(m?.kcal)} kcal e ${f0(m?.p)} g de proteína.</span></p>` : '<p>O personal monta um dia de refeições com as suas metas, preferências e restrições.</p>'}<div><button data-a="gerarDieta" id="bdieta">${rs.length ? 'Gerar outro cardápio' : 'Criar cardápio'}</button></div></div></details>${D.avals.some(a => a.tipo === 'semana') ? `<details id="dsem"><summary>Avaliações da semana</summary><div class="g">${D.avals.filter(a => a.tipo === 'semana').map(a => `<div class="box"><h3 style="margin-bottom:6px">Semana de ${curta(a.ini)}</h3>${textoAval(a)}</div>`).join('')}</div></details>` : ''}</section>
 <div class="ms" id="ms" aria-live="polite"></div></div>`
 }
 const rico = s => esc(s).replace(/^#+\s*(.+)$/gm, '<b>$1</b>').replace(/\*\*(.+?)\*\*/g, '<b>$1</b>').replace(/^[-*]\s+/gm, '• ')
@@ -228,8 +268,8 @@ function pintaChat() {
 }
 
 // ---------- IA ----------
-function contexto() {
-  const p = eu(), M = metas(), dias = Array.from({ length: 7 }, (_, i) => C.somaDias(hoje(), -i))
+function contexto(nd = 7) {
+  const p = eu(), M = metas(), dias = Array.from({ length: nd }, (_, i) => C.somaDias(hoje(), -i))
   const lin = d => { const rs = doDia(d); if (!rs.length) return d + ': sem registro'; const t = C.soma(itensDe(rs)).t; return `${d}: ${f0(t.kcal)} kcal, P ${f0(t.p)}, C ${f0(t.c)}, G ${f0(t.f)}, fibra ${f0(t.fib)} | ` + rs.map(r => `${r.tipo} ${r.hora}: ` + r.itens.map(i => `${i.n} ${i.g}g`).join(', ')).join('; ') }
   const S = C.soma(itensDe(doDia(hoje())))
   return `Agora: ${hoje()} ${hora()}
@@ -238,10 +278,10 @@ Restrições e alergias: ${p.restr || 'não informou'}. Preferências: ${p.pref 
 Treino: ${p.dias} dias por semana, ${p.tempo} min, local: ${p.local}, nível: ${p.nivel}.
 METAS DIÁRIAS: ${M ? `${M.m.kcal} kcal, P ${M.m.p} g, C ${M.m.c} g, G ${M.m.f} g, fibra ${M.m.fib} g. ${M.avisos.join(' ')}` : 'indisponíveis'}
 MICRONUTRIENTES DE HOJE (total/referência; itens sem dado): ${M ? C.NUT.slice(4).map(([k, n, u]) => `${n} ${fx(S.t[k])}/${fx(M.m[k])} ${u} (${S.falta[k]})`).join('; ') : ''}
-ÚLTIMOS 7 DIAS:\n${dias.map(lin).join('\n')}
+ÚLTIMOS ${nd} DIAS:\n${dias.map(lin).join('\n')}
 PESOS: ${D.pesos.slice(0, 8).map(x => `${x.data} ${x.kg} kg`).join(', ') || 'sem registro'}
 FICHA: ${(D.plano?.dias || []).map(d => d.nome + ': ' + d.ex.map(e => `${e.n} ${e.series}x${e.reps}`).join(', ')).join(' | ') || 'sem ficha'}
-ÚLTIMOS TREINOS: ${D.treinos.slice(0, 6).map(t => `${t.data} ${t.nome}: ` + t.ex.map(e => e.n + ' ' + e.sets.map(s => `${s.kg || 0}kg×${s.reps}`).join('/')).join(', ')).join(' | ') || 'sem registro'}`
+ÚLTIMOS TREINOS: ${D.treinos.slice(0, nd > 7 ? 14 : 6).map(t => `${t.data} ${t.nome}: ` + t.ex.map(e => e.n + ' ' + e.sets.map(s => `${s.kg || 0}kg×${s.reps}`).join('/')).join(', ')).join(' | ') || 'sem registro'}${D.avals.length ? '\nSUAS AVALIAÇÕES ANTERIORES:\n' + D.avals.slice(0, 4).map(a => `${a.data} (${a.tipo}): ${a.t.slice(0, 700)}`).join('\n') : ''}`
 }
 const REGRAS = `Você é o personal trainer e nutricionista virtual do app Evolua. Responda em português do Brasil, de forma direta, prática e acolhedora, em até 180 palavras, sem tabelas. Use os dados abaixo e cite números só quando eles aparecem ali; dia sem registro não significa que a pessoa não comeu. Use alimentos comuns no Brasil e medidas caseiras. Respeite sempre alergias, restrições e lesões.
 Você não é profissional de saúde: não diagnostique nem receite remédio. Em caso de dor, sintoma, doença, gestação ou uso de medicamento, oriente a procurar um profissional. Dor no peito, desmaio ou falta de ar intensa: mandar parar e ligar para o 192. Nunca sugira jejum extremo, dieta muito restritiva, purgação ou compensar comida com exercício. Se houver sinal de sofrimento com comida ou corpo, acolha, não dê metas nem calorias e incentive buscar ajuda profissional.
@@ -466,6 +506,7 @@ ${area('pedido', 'Pedido ao personal', 'Ex.: trocar o agachamento por causa do j
   },
   sessao(d) {
     return casca(d.nome || 'Treino livre', `<div class="g2">${campo('nome', 'Nome do treino', 'maxlength="60"')}${campo('data', 'Dia', `type="date" max="${hoje()}"`)}</div><div id="rel" class="box row sb" hidden></div>
+${d.id && ACO() ? avaliando.has('t' + d.id) ? '<p class="box" role="status">O personal está avaliando este treino…</p>' : `${avalDe('t' + d.id) ? `<div class="box"><h3 style="margin-bottom:6px">Avaliação do personal</h3>${textoAval(avalDe('t' + d.id))}</div>` : ''}<div><button data-a="avaliarTreino">${avalDe('t' + d.id) ? 'Avaliar de novo' : 'Pedir avaliação do personal'}</button></div>` : ''}
 ${d.ex.map((e, i) => { const u = ultima(e.n, d.id); return `<div class="it"><div class="row"><input data-k="ex.${i}.n" id="k-x${i}" value="${esc(e.n)}" style="width:auto;flex:1;text-align:left;font-weight:700" placeholder="Exercício" aria-label="Exercício"><button class="txt del" data-a="tirarExS" data-x="${i}" aria-label="Remover exercício">✕</button></div>${e.alvo ? `<small>Meta: ${esc(e.alvo)}${e.obs ? '. ' + esc(e.obs) : ''}</small>` : ''}${u ? `<small>Última vez: ${esc(u.map(s => `${s.kg || 0} kg × ${s.reps}`).join(', '))}</small>` : ''}
 <div class="set" style="margin:0"><small>#</small><small style="text-align:center">Carga, kg</small><small style="text-align:center">Repetições</small><small>Feita</small><span></span></div>${e.sets.map((s, j) => `<div class="set" style="margin:0"><b>${j + 1}</b><input data-k="ex.${i}.sets.${j}.kg" id="k-kg${i}-${j}" ${dec} value="${esc(s.kg)}" aria-label="Carga da série ${j + 1}" style="width:100%"><input data-k="ex.${i}.sets.${j}.reps" id="k-rp${i}-${j}" inputmode="numeric" value="${esc(s.reps)}" aria-label="Repetições da série ${j + 1}" style="width:100%"><button class="${s.ok ? 'on' : ''}" data-a="feita" data-x="${i}.${j}" aria-pressed="${!!s.ok}" aria-label="Série ${j + 1} feita">✓</button><button class="txt del" data-a="tirarSerie" data-x="${i}.${j}" aria-label="Remover série ${j + 1}">✕</button></div>`).join('')}<button data-a="maisSerie" data-x="${i}">Adicionar série</button></div>` }).join('')}
 <button data-a="maisExS">Adicionar exercício</button>${area('obs', 'Observações', 'Como foi o treino?')}${d.id ? '<button class="txt del" data-a="apagarTreino">Apagar treino</button>' : ''}`, `<button class="go" data-a="salvarTreino">Salvar treino</button>`)
@@ -487,7 +528,7 @@ function abre() {
 function fecha() { ctl?.abort(); ctl = null; if (rascunhoFoto) URL.revokeObjectURL(rascunhoFoto.url); rascunhoFoto = null; clearInterval(relogio); ui.sheet = null; guarda(); if (dlg.open) dlg.close(); pinta() }
 dlg.addEventListener('cancel', e => { e.preventDefault(); acoes.fechar() })
 dlg.addEventListener('change', async e => { if (e.target.id === 'barras') { LS.set('barras', e.target.checked); if (document.fullscreenElement) { await saiCheia(); entraCheia() } } })
-dlg.addEventListener('change', e => { if (e.target.id === 'cheia') { LS.set('cheia', e.target.checked); mostraMoldura = false; barraCheia(); if (!e.target.checked) saiCheia() } if (e.target.id === 'sobe') { LS.set('sobe', e.target.checked); sobe(e.target.checked) } if (e.target.id === 'anexar') { const fs = [...e.target.files]; e.target.value = ''; if (fs.length) anexa(fs) } })
+dlg.addEventListener('change', e => { if (e.target.id === 'cheia') { LS.set('cheia', e.target.checked); mostraMoldura = false; barraCheia(); if (!e.target.checked) saiCheia() } if (e.target.id === 'auto') LS.set('auto', e.target.checked); if (e.target.id === 'sobe') { LS.set('sobe', e.target.checked); sobe(e.target.checked) } if (e.target.id === 'anexar') { const fs = [...e.target.files]; e.target.value = ''; if (fs.length) anexa(fs) } })
 dlg.addEventListener('input', e => {
   const t = e.target, k = t.dataset.k; if (!k) return
   por(k, t.type === 'checkbox' ? t.checked : t.value)
@@ -538,7 +579,7 @@ const acoes = {
   async apagarPerfil() {
     const d = ui.sheet.d; if (!d.conf) { d.conf = 1; abre(); return }
     const b = 'pessoas/' + d.id
-    try { for (const c of ['refeicoes', 'treinos', 'pesos', 'agua', 'planos', 'conversas']) for (let n = 0; n < 50; n++) { const s = await db.collection(b + '/' + c).limit(200).get(); if (!s.docs.length) break; for (const x of s.docs) if (!await grava(b + '/' + c + '/' + x.id, null)) return } } catch { return toast('Não consegui apagar tudo. Tente de novo.') }
+    try { for (const c of ['refeicoes', 'treinos', 'pesos', 'agua', 'planos', 'conversas', 'avaliacoes']) for (let n = 0; n < 50; n++) { const s = await db.collection(b + '/' + c).limit(200).get(); if (!s.docs.length) break; for (const x of s.docs) if (!await grava(b + '/' + c + '/' + x.id, null)) return } } catch { return toast('Não consegui apagar tudo. Tente de novo.') }
     if (await grava(b, null)) { acoes.outro(); toast('Perfil apagado.') }
   },
   dia(x) { const d = C.somaDias(data(), +x); ui.data = d >= hoje() ? null : d; pinta() },
@@ -577,6 +618,9 @@ const acoes = {
   async copiarOntem() { const d = data(); for (const r of doDia(C.somaDias(d, -1))) { const { id, ...v } = copia(r); v.data = d; if (!await grava(base() + '/refeicoes/' + uid(), v)) return } toast('Refeições copiadas.') },
   usarCardapio(x) { const r = D.dieta.refeicoes[+x]; ui.sheet = novaRef({ itens: copia(r.itens).map(({ conf, ...i }) => i), ...(TIPOS.includes(r.nome) ? { tipo: r.nome } : {}) }); abre() },
   agua(x) { const d = data(), i = D.agua.findIndex(a => a.id === d), ml = Math.max(0, (D.agua[i]?.ml || 0) + +x), v = { data: d, ml }; if (i < 0) D.agua.push({ id: d, ...v }); else D.agua[i] = { id: d, ...v }; pinta(); grava(base() + '/agua/' + d, v) },
+  avaliarDia() { avalia('dia', data()).catch(e => toast(erroIA(e))) },
+  avaliarTreino() { const i = ui.sheet.d.id, t = D.treinos.find(t => t.id === i), re = () => ui.sheet?.k === 'sessao' && ui.sheet.d.id === i && abre(); if (!t) return; avalia('treino', t).then(() => setTimeout(re, 60), e => { re(); toast(erroIA(e)) }); abre() },
+  vistaSemana(x) { const { id, ...v } = copia(avalDe(x)); grava(base() + '/avaliacoes/' + id, { ...v, visto: true }) },
   pesar() { ui.sheet = { k: 'peso', d: { kg: '', data: hoje() } }; abre(); $('#k-kg').focus() },
   async salvarPeso() {
     const d = ui.sheet.d, kg = C.num(d.kg); if (!(kg >= 25 && kg <= 350)) return toast('Confira o peso em quilos.'); if (!dataOk(d.data)) return toast('Confira o dia.')
@@ -610,15 +654,20 @@ const acoes = {
     if (d.ex.some(e => !e.n.trim() && e.sets.some(s => s.ok))) return toast('Dê um nome ao exercício.')
     const ex = d.ex.map(e => ({ n: e.n.trim(), desc: +e.desc || 60, alvo: e.alvo || '', obs: e.obs || '', sets: e.sets.filter(s => s.ok && C.num(s.reps) > 0).map(s => ({ kg: C.num(s.kg) || 0, reps: C.num(s.reps) })) })).filter(e => e.n && e.sets.length)
     if (!ex.length) return toast('Marque com ✓ as séries que você fez.')
-    if (await grava(base() + '/treinos/' + (d.id || uid()), { nome: d.nome.trim() || 'Treino livre', data: d.data, obs: d.obs || '', ex })) { fecha(); toast('Treino salvo.') }
+    const id = d.id || uid(), t = { nome: d.nome.trim() || 'Treino livre', data: d.data, obs: d.obs || '', ex }
+    if (!await grava(base() + '/treinos/' + id, t)) return
+    fecha(); if (d.id || !ACO() || !autoAval()) return toast('Treino salvo.')
+    toast('Treino salvo. O personal está avaliando.')
+    avalia('treino', { ...t, id }).then(ok => ok && !ui.sheet && toast('O personal avaliou seu treino.', 'Ver', () => acoes.abrirTreino(id))).catch(e => toast('Treino salvo, mas a avaliação falhou. ' + erroIA(e)))
   },
-  apagarTreino() { const t = D.treinos.find(t => t.id === ui.sheet.d.id); fecha(); if (t) apagaComDesfazer(base() + '/treinos/' + t.id, t, 'Treino apagado.') },
+  apagarTreino() { const t = D.treinos.find(t => t.id === ui.sheet.d.id); fecha(); if (t) { apagaComDesfazer(base() + '/treinos/' + t.id, t, 'Treino apagado.'); if (avalDe('t' + t.id)) grava(base() + '/avaliacoes/t' + t.id, null) } },
   pergunta(x) { pergunta(x) },
   async limparChat() { if (chatCtl) return; const v = copia(D.conversa); if (await grava(base() + '/conversas/atual', null)) toast('Conversa apagada.', 'Desfazer', () => grava(base() + '/conversas/atual', v)) }
 }
-FOLHA.trocar = () => casca('Perfis', `${D.pessoas.map(p => `<div class="li"><b class="t">${esc(p.nome)}</b>${p.id === ui.pid ? '<button data-a="editarPerfil">Editar perfil e metas</button>' : `<button data-a="mudar" data-x="${esc(p.id)}">Usar este</button>`}</div>`).join('')}<button data-a="novoPerfil">Criar outro perfil</button>${SO ? `${btInstalar()}<h3>Inteligência artificial</h3><p class="mut">${SI() ? 'Desligada. Ligue para usar foto do prato, descrição, personal, cardápio e ficha criada pela IA.' : `Ligada: ${esc(window.EVOLUA_IA.MODELOS[window.EVOLUA_IA.modelo()].nome)}. ${gastoIA()}`}</p><button class="${SI() ? 'go' : ''}" data-a="ia">${SI() ? 'Ligar a IA' : 'Ajustar a IA'}</button><h3>Seus dados</h3><p class="mut">Ficam só neste aparelho. Guarde uma cópia de vez em quando: limpar os dados do navegador apaga tudo.</p><button data-a="copia">Guardar uma cópia</button><button data-a="trazer">Trazer uma cópia</button>` : `<button data-a="copia">Copiar meus dados</button><label class="ck"><input type="checkbox" id="sobe" ${document.documentElement.classList.contains('sobe') ? 'checked' : ''}>Subir o menu, se algo cobrir a parte de baixo</label>${podeCheia ? `<label class="ck"><input type="checkbox" id="cheia" ${(LS.get('cheia') ?? matchMedia('(max-width:700px)').matches) ? 'checked' : ''}>Usar em tela cheia</label><label class="ck"><input type="checkbox" id="barras" ${comBarras() ? 'checked' : ''}>Manter visíveis as barras do telefone</label><button data-a="moldura">Mostrar moldura e caixa de edição do Claude</button>` : ''}<claude-share></claude-share>`}`)
+FOLHA.trocar = () => casca('Perfis', `${D.pessoas.map(p => `<div class="li"><b class="t">${esc(p.nome)}</b>${p.id === ui.pid ? '<button data-a="editarPerfil">Editar perfil e metas</button>' : `<button data-a="mudar" data-x="${esc(p.id)}">Usar este</button>`}</div>`).join('')}<button data-a="novoPerfil">Criar outro perfil</button>${SO ? `${btInstalar()}<h3>Inteligência artificial</h3><p class="mut">${SI() ? 'Desligada. Ligue para usar foto do prato, descrição, personal, cardápio e ficha criada pela IA.' : `Ligada: ${esc(window.EVOLUA_IA.MODELOS[window.EVOLUA_IA.modelo()].nome)}. ${gastoIA()}`}</p><button class="${SI() ? 'go' : ''}" data-a="ia">${SI() ? 'Ligar a IA' : 'Ajustar a IA'}</button><h3>Seus dados</h3><p class="mut">Ficam só neste aparelho. Guarde uma cópia de vez em quando: limpar os dados do navegador apaga tudo.</p><button data-a="copia">Guardar uma cópia</button><button data-a="trazer">Trazer uma cópia</button>` : `<button data-a="copia">Copiar meus dados</button>${ckAuto()}<label class="ck"><input type="checkbox" id="sobe" ${document.documentElement.classList.contains('sobe') ? 'checked' : ''}>Subir o menu, se algo cobrir a parte de baixo</label>${podeCheia ? `<label class="ck"><input type="checkbox" id="cheia" ${(LS.get('cheia') ?? matchMedia('(max-width:700px)').matches) ? 'checked' : ''}>Usar em tela cheia</label><label class="ck"><input type="checkbox" id="barras" ${comBarras() ? 'checked' : ''}>Manter visíveis as barras do telefone</label><button data-a="moldura">Mostrar moldura e caixa de edição do Claude</button>` : ''}<claude-share></claude-share>`}`)
 
 // ---------- IA com chave própria (versão independente) ----------
+const ckAuto = () => `<label class="ck"><input type="checkbox" id="auto" ${LS.get('auto') ?? true ? 'checked' : ''}>Avaliar sozinho cada treino novo e a semana</label><small>Cada avaliação usa um pouco ${SO ? 'dos seus créditos' : 'do limite da sua conta'}.</small>`
 const gastoIA = () => { const g = window.EVOLUA_IA.gasto(); return `Gasto estimado neste mês, neste aparelho: ${g && g < .01 ? 'menos de US$ 0,01' : 'US$ ' + g.toFixed(2).replace('.', ',')}.` }
 FOLHA.ia = d => {
   const A = window.EVOLUA_IA, on = A.tem(), link = (u, t) => `<a href="${u}" target="_blank" rel="noopener" style="color:var(--act)">${t}</a>`
@@ -628,6 +677,7 @@ ${d.erro ? `<p class="warn" role="alert">${esc(d.erro)}</p>` : ''}
 ${sel('m', 'Modelo', Object.entries(A.MODELOS).map(([k, v]) => [k, v.nome]))}
 <label>${on ? 'Trocar a chave (opcional)' : 'Chave'}<input type="password" data-k="chave" id="k-chave" value="${esc(d.chave)}" placeholder="sk-ant-..." autocomplete="off" autocapitalize="off" spellcheck="false"></label>
 <p class="mut">A chave fica só neste aparelho e não entra na cópia dos dados. Não mande a chave a ninguém: quem tem a chave gasta os seus créditos. Fotos, perguntas e seu perfil vão para a Anthropic quando você usa a IA.</p>
+${on ? ckAuto() : ''}
 ${on ? '<button class="txt del" data-a="desligaIA">Desligar a IA e apagar a chave</button>' : ''}`, `<button class="go" data-a="salvarIA" ${d.busy ? 'disabled' : ''}>${d.busy ? 'Testando…' : on ? 'Salvar' : 'Testar e ligar'}</button>`)
 }
 Object.assign(acoes, {
@@ -643,8 +693,8 @@ Object.assign(acoes, {
 })
 
 // ---------- cópia dos dados ----------
-const COLS = ['refeicoes', 'treinos', 'pesos', 'agua', 'planos', 'conversas']
-const CAMINHO = /^(alimentos\/[\w-]+|pessoas\/[\w-]+(\/(refeicoes|treinos|pesos|agua|planos|conversas)\/[\w-]+)?)$/
+const COLS = ['refeicoes', 'treinos', 'pesos', 'agua', 'planos', 'conversas', 'avaliacoes']
+const CAMINHO = /^(alimentos\/[\w-]+|pessoas\/[\w-]+(\/(refeicoes|treinos|pesos|agua|planos|conversas|avaliacoes)\/[\w-]+)?)$/
 async function junta() { // tudo no aparelho; no Claude, só o perfil em uso
   const docs = {}, todos = async c => (await db.collection(c).limit(5000).get()).docs
   for (const a of D.alimentos) { const { id, ...v } = a; docs['alimentos/' + id] = v }
@@ -702,7 +752,7 @@ async function inicia(volta) {
   const espera = setTimeout(() => falha(`Ainda carregando. ${SO ? 'Feche e abra o app de novo.' : 'Confira a conexão e se você entrou na sua conta Claude.'}`), 10000)
   const use = n => window.claude?.use ? window.claude.use(n).catch(() => null) : Promise.resolve(null)
   const pAl = fetch('alimentos.json').then(r => r.json()).then(l => { foods = l; l.forEach(a => porId.set(a.id, a)) }).catch(() => toast('A tabela de alimentos não carregou. Recarregue o app.'))
-  use('sample').then(async x => { if (x) { sample = comIA(x); sample.json = comIA(x.json); lim = await x.limits().catch(() => null) } })
+  use('sample').then(async x => { if (x) { sample = comIA(x); sample.json = comIA(x.json); pinta(); lim = await x.limits().catch(() => null) } })
   use('user').then(async u => { const c = await u?.can?.('data.write'); podeGravar = c ?? null; if (c === false) pinta(); if (LS.get('sobe') == null) sobe(await u?.isOwner?.()) })
   db = await use('db')
   if (!db) { clearTimeout(espera); return falha(SO ? 'O navegador não liberou espaço para os dados. Saia do modo anônimo e abra de novo.' : 'Não consegui acessar os dados. Abra este app dentro do Claude, com a sua conta.') }

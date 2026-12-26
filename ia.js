@@ -27,7 +27,7 @@ window.EVOLUA_IA = (() => {
     } catch (e) { throw erro(e, texto) }
   }
   const b64 = b => new Promise((ok, no) => { const r = new FileReader(); r.onload = () => ok(r.result.split(',')[1]); r.onerror = no; r.readAsDataURL(b) })
-  const sample = (messages, o = {}) => chama({ messages, ...o, effort: 'low' })
+  const sample = (messages, o = {}) => chama({ messages, effort: 'low', ...o })
   sample.json = async (prompt, { images = [], signal } = {}) => {
     const fotos = await Promise.all(images.map(async b => ({ type: 'image', source: { type: 'base64', media_type: b.type || 'image/jpeg', data: await b64(b) } })))
     const r = await chama({ messages: [{ role: 'user', content: [...fotos, { type: 'text', text: prompt }] }], signal, effort: 'medium' })
