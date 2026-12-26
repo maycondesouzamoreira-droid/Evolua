@@ -79,12 +79,35 @@
     }).filter(Boolean).sort((x, y) => x[0] - y[0]).slice(0, max).map(x => x[1])
   }
 
+  // Unidades. O peso em gramas (g) continua sendo a base do cálculo; q e u são o que a pessoa digita e vê.
+  const plano = t => String(t || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim()
+  const SECO = /\b(po|condensado|tablete|cremoso|ninho|soluvel|capsula|pao|bolo|biscoito|sorvete|picole|mousse|pudim|gelatina|barra)\b|^creme|^leite de coco em/
+  const LIQ = /^(refrigerante|coca|pepsi|fanta|sprite|guarana|soda|suco|agua|cha|cafe|cappuccino|cerveja|chope|chopp|vinho|espumante|leite|achocolatado|bebida|isotonico|gatorade|powerade|energetico|red bull|monster|vitamina de|smoothie|limonada|mate|chimarrao|terere|kombucha|caipirinha|cachaca|vodka|whisky|uisque|gin|rum|licor|drink|oleo|azeite|shoyu|vinagre|caldo de cana|toddynho)\b|\b(suco|infusao)\b|^cana (aguardente|caldo)|^coco agua/
+  const liquido = n => { const t = plano(n); return LIQ.test(t) && !SECO.test(t) }
+  const dens = n => { const t = plano(n); return /^(oleo|azeite)\b/.test(t) ? .92 : /^leite\b/.test(t) ? 1.03 : 1 } // g por ml
+  const UN = { g: 1, kg: 1000, ml: 1, L: 1000 }, porG = (n, u) => UN[u] * (u === 'ml' || u === 'L' ? dens(n) : 1)
+  const paraG = (n, q, u) => { const x = num(q); return x == null ? null : +(x * porG(n, u)).toFixed(2) }
+  const deG = (n, g, u) => +((num(g) || 0) / porG(n, u)).toFixed(u === 'kg' || u === 'L' ? 3 : 1)
+  const medida = i => { const u = UN[i.u] ? i.u : liquido(i.n) || i.liq ? 'ml' : 'g'; return { u, q: i.u === u && i.q != null ? i.q : Math.round(deG(i.n, i.g, u) * 1000) / 1000 } }
+
+  // Exercícios medidos por tempo: 's' (segundos) ou 'min'; o resto é por repetição
+  const unidadeEx = (n, reps = '') => {
+    const m = String(reps).match(/\d\s*(s|seg\w*|min\w*|["”])(?![a-z])/i); if (m) return /^min/i.test(m[1]) ? 'min' : 's'
+    const t = plano(n)
+    if (/\b(prancha|isometri\w*|wall sit|cadeirinha|hollow hold|superman hold|sustentacao|dead hang)\b/.test(t) && !/\b(dinamica|toque|alternando|sobe e desce)\b/.test(t)) return 's'
+    return !/\bchao\b/.test(t) && /^(corrida|esteira|bicicleta|bike|eliptico|caminhada|transport|escada ergometrica|remo ergometro|spinning|cardio|natacao)\b/.test(t) ? 'min' : 'rep'
+  }
+  const soReps = t => String(t ?? '').replace(/(\d)\s*(?:s|seg\w*|min\w*|["”])(?![a-z])/gi, '$1').trim()
+  const unDe = e => ['rep', 's', 'min'].includes(e?.un) ? e.un : unidadeEx(e?.n, e?.reps)
+  const comUn = (reps, un) => soReps(reps) + (un === 's' ? ' s' : un === 'min' ? ' min' : '')
+
   // Resposta da IA -> item seguro. Se casar com a tabela, valem os números da tabela.
   function itemIA(r, porId) {
     if (!r || typeof r !== 'object') return null
     const n = String(r.nome || '').slice(0, 80).trim(); if (!n) return null
     const g = Math.min(3000, Math.max(1, Math.round(num(r.gramas) || 100)))
-    const it = { n, g, med: String(r.medida || '').slice(0, 60), conf: ['alta', 'media', 'baixa'].includes(r.confianca) ? r.confianca : 'media' }
+    const ml = num(r.ml), liq = ml > 0 && ml <= 5000 ? { u: 'ml', q: Math.round(ml), g: paraG(n, Math.round(ml), 'ml') } : {}
+    const it = { n, g, ...liq, med: String(r.medida || '').slice(0, 60), conf: ['alta', 'media', 'baixa'].includes(r.confianca) ? r.confianca : 'media' }
     const t = porId.get(String(r.taco || ''))
     if (t) return { ...it, ref: t.n, src: t.id[0] === 't' ? 'taco' : t.id[0] === 'x' ? 'ref' : 'rotulo', v: valores(t) }
     const v = {}
@@ -100,7 +123,7 @@
   const MUS = /^(peito|costas|dorsal|ombros?|deltoides?|b[ií]ceps|tr[ií]ceps|bra[cç]os?|pernas?|quadr[ií]ceps|posterior(es)?|gl[uú]teos?|panturrilhas?|abd[oô]m(en|inal|inais)|core|superior(es)?|inferior(es)?|full ?body|corpo (todo|inteiro)|cardio)([\s,/+&e]+|$)/i
   const NREP = '\\d{1,3}(?!\\d|\\s*kg)(?:(?:\\s*/\\s*\\d{1,3})+(?!\\d)|\\s*(?:-|–|a|à|até)\\s*\\d{1,3}(?!\\d|\\s*(?:kg|min|s|\"|”|\\\')))?|falha|m[aá]x(?:imo)?'
   const SR = new RegExp(`(\\d{1,2})\\s*(?:s[eé]ries?\\s*(?:de|x|×|com|-)?|[x×X*])\\s*(${NREP})`, 'i')
-  const TAB = new RegExp(`^(.*?[a-zà-ú)°º])\\s*[|:–-]?\\s+(\\d{1,2})\\s*[|]?\\s+(${NREP})(?=\\s|$|[|])`, 'i')
+  const TAB = new RegExp(`^(.*?[a-zà-ú)°º])\\s*[|:–-]?\\s+(\\d{1,2})\\s*[|]?\\s+(${NREP})(?=\\s|$|[|]|s\\b|seg|min)`, 'i')
   const limpaNome = t => t.replace(/^(?:[\s\d.)º°•*|_–—-]+|[a-g][).]\s+)(?=[a-zà-ú(])/i, '').replace(/[\s:|.,;–—_-]+$/, '').replace(/\s+/g, ' ').trim()
   const letras = t => (t.match(/[a-zà-ú]/gi) || []).length
   function pausa(t) {
@@ -123,13 +146,16 @@
       }
       if (m && letras(nome) > 2) {
         larga(); if (!d) dias.push(d = { nome: 'Treino A', ex: [] })
+        let un = '', ate = ''; const tempo = unidadeEx(nome) !== 'rep', faixa = tempo && resto.match(/^\s*[-–]\s*\d{1,3}(?=\s*(?:s|seg|min))/i)
+        if (faixa) { ate = faixa[0].replace(/\s/g, ''); resto = resto.slice(faixa[0].length) }
+        const cola = resto.match(/^\s*(s|seg\w*|min\w*|"|”)(?![a-zà-ú])/i); if (cola) { un = cola[1]; resto = resto.slice(cola[0].length) }
         const nums = resto.match(/(?:^|\s)(\d{2,3})(?=\s*$)/)
-        d.ex.push({ n: nome, series: +m[1], reps: m[2].replace(/\s+/g, '').replace(/^(\d+)(a|à|até|–)(\d+)$/i, '$1-$3').replace(/a|à|até|–/gi, (x, i, t) => /falha|m[aá]x/i.test(t) ? x : '-'), desc: pausa(resto) ?? (nums && +nums[1] >= 20 && +nums[1] <= 300 ? +nums[1] : 60), obs: '' })
+        d.ex.push({ n: nome, series: +m[1], un: unidadeEx(nome, m[2] + un), reps: (m[2] + ate).replace(/\s+/g, '').replace(/^(\d+)(a|à|até|–)(\d+)$/i, '$1-$3').replace(/a|à|até|–/gi, (x, i, t) => /falha|m[aá]x/i.test(t) ? x : '-'), desc: pausa(resto) ?? (nums && +nums[1] >= 20 && +nums[1] <= 300 ? +nums[1] : 60), obs: '' })
       } else { larga(); if (!/^(exerc[ií]cios?|nome|aluno|data|objetivo|s[eé]ries|repeti)/i.test(l)) solta = l }
     }
     larga(); return { dias: dias.filter(x => x.ex.length), sobra }
   }
 
-  const api = { fichaDeTexto, dia, deStr, somaDias, num, NUT, LIMITE, idade, ATIV, OBJ, metas, soma, norm, busca, itemIA, valores }
+  const api = { liquido, dens, paraG, deG, medida, unidadeEx, soReps, unDe, comUn, fichaDeTexto, dia, deStr, somaDias, num, NUT, LIMITE, idade, ATIV, OBJ, metas, soma, norm, busca, itemIA, valores }
   if (typeof module !== 'undefined') module.exports = api; else root.C = api
 })(globalThis)
