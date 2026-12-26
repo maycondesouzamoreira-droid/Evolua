@@ -95,6 +95,41 @@
   }
   const valores = a => Object.fromEntries(NUT.map(([k]) => [k, a[k]]).filter(x => typeof x[1] === 'number'))
 
-  const api = { dia, deStr, somaDias, num, NUT, LIMITE, idade, ATIV, OBJ, metas, soma, norm, busca, itemIA, valores }
+  // Ficha de treino a partir de texto solto: títulos de dia e linhas "exercício séries x repetições"
+  const TIT = /^(treino|ficha|dia|s[eé]rie)\s*[:–-]?\s*([a-g]|[1-7])(?![a-zà-ú0-9])|^(segunda|ter[cç]a|quarta|quinta|sexta|s[aá]bado|domingo)(?![a-zà-ú])|^[a-g]\s*[:)–-]\s*[a-zà-ú]{3}/i
+  const MUS = /^(peito|costas|dorsal|ombros?|deltoides?|b[ií]ceps|tr[ií]ceps|bra[cç]os?|pernas?|quadr[ií]ceps|posterior(es)?|gl[uú]teos?|panturrilhas?|abd[oô]m(en|inal|inais)|core|superior(es)?|inferior(es)?|full ?body|corpo (todo|inteiro)|cardio)([\s,/+&e]+|$)/i
+  const NREP = '\\d{1,3}(?!\\d|\\s*kg)(?:(?:\\s*/\\s*\\d{1,3})+(?!\\d)|\\s*(?:-|–|a|à|até)\\s*\\d{1,3}(?!\\d|\\s*(?:kg|min|s|\"|”|\\\')))?|falha|m[aá]x(?:imo)?'
+  const SR = new RegExp(`(\\d{1,2})\\s*(?:s[eé]ries?\\s*(?:de|x|×|com|-)?|[x×X*])\\s*(${NREP})`, 'i')
+  const TAB = new RegExp(`^(.*?[a-zà-ú)°º])\\s*[|:–-]?\\s+(\\d{1,2})\\s*[|]?\\s+(${NREP})(?=\\s|$|[|])`, 'i')
+  const limpaNome = t => t.replace(/^(?:[\s\d.)º°•*|_–—-]+|[a-g][).]\s+)(?=[a-zà-ú(])/i, '').replace(/[\s:|.,;–—_-]+$/, '').replace(/\s+/g, ' ').trim()
+  const letras = t => (t.match(/[a-zà-ú]/gi) || []).length
+  function pausa(t) {
+    let m = t.match(/(\d{1,2})\s*(?:min\w*|')\s*(\d{2})?/i); if (m) return +m[1] * 60 + (+m[2] || 0)
+    m = t.match(/(\d{2,3})\s*(?:s{1,2}|seg\w*|"|”|'')(?![a-zà-ú])/i) || t.match(/(?:desc\w*|interv\w*|pausa)\D{0,6}(\d{2,3})/i); return m ? +m[1] : null
+  }
+  function fichaDeTexto(txt) {
+    const ls = String(txt).split(/\n/).map(l => l.replace(/\s+/g, ' ').trim()).filter(l => letras(l) > 1 || SR.test(l)), dias = [], sobra = []
+    const temTit = ls.some(l => TIT.test(l) && !SR.test(l)); let d, solta = null
+    const larga = () => { if (solta) sobra.push(solta); solta = null }
+    for (let l of ls) {
+      const cola = SR.test(l) && l.match(/^((?:treino|ficha|dia)\s+[a-g1-7])[\s:–-]+(?=[a-zà-ú]{3})/i)
+      if (cola) { larga(); dias.push(d = { nome: cola[1], ex: [] }); l = l.slice(cola[0].length) }
+      let m = l.match(SR), nome, resto
+      if (m) { nome = limpaNome(l.slice(0, m.index)); resto = l.slice(m.index + m[0].length); if (letras(nome) < 3) { const dep = limpaNome(resto.replace(/^\s*(?:rep\w*|repeti\w*)?\s*(?:de|-|–|:)?\s*/i, '')); if (solta) { nome = limpaNome(solta); solta = null } else if (letras(dep) > 3 && !/^(desc|interv|pausa|rep)/i.test(dep)) { nome = dep.replace(/\s*(?:desc\w*|interv\w*|pausa).*$|\s+\d+\s*(?:s|seg\w*|min\w*|kg)\b.*$/i, ''); } } }
+      else if (!TIT.test(l) && (m = l.match(TAB)) && +m[2] > 0 && +m[2] <= 10) { nome = limpaNome(m[1]); resto = l.slice(m[0].length); m = [m[0], m[2], m[3]] }
+      else {
+        m = null
+        if (TIT.test(l) || !temTit && MUS.test(l) && l.length < 40) { larga(); d = { nome: l.replace(/[\s:–-]+$/, '').slice(0, 60), ex: [] }; dias.push(d); continue }
+      }
+      if (m && letras(nome) > 2) {
+        larga(); if (!d) dias.push(d = { nome: 'Treino A', ex: [] })
+        const nums = resto.match(/(?:^|\s)(\d{2,3})(?=\s*$)/)
+        d.ex.push({ n: nome, series: +m[1], reps: m[2].replace(/\s+/g, '').replace(/^(\d+)(a|à|até|–)(\d+)$/i, '$1-$3').replace(/a|à|até|–/gi, (x, i, t) => /falha|m[aá]x/i.test(t) ? x : '-'), desc: pausa(resto) ?? (nums && +nums[1] >= 20 && +nums[1] <= 300 ? +nums[1] : 60), obs: '' })
+      } else { larga(); if (!/^(exerc[ií]cios?|nome|aluno|data|objetivo|s[eé]ries|repeti)/i.test(l)) solta = l }
+    }
+    larga(); return { dias: dias.filter(x => x.ex.length), sobra }
+  }
+
+  const api = { fichaDeTexto, dia, deStr, somaDias, num, NUT, LIMITE, idade, ATIV, OBJ, metas, soma, norm, busca, itemIA, valores }
   if (typeof module !== 'undefined') module.exports = api; else root.C = api
 })(globalThis)

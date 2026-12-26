@@ -157,8 +157,8 @@ function telaTreino() {
   const ds = D.plano?.dias || [], i = idxProx()
   return `<div class="w"><section class="sec"><header><h1 style="font-size:32px">Treino</h1>${ds.length ? '<button class="txt" data-a="editarPlano">Editar ficha</button>' : ''}</header>
 ${ds.length ? ds.map((d, n) => `<div class="li" style="align-items:start"><div class="t"><h3>${esc(d.nome)}</h3>${n === i ? '<span class="tag e">Próximo</span>' : ''}<p class="mut">${d.ex.map(e => `${esc(e.n)} <span style="white-space:nowrap">${esc(e.series)}×${esc(e.reps)}</span>`).join(' · ')}</p></div><button class="${n === i ? 'go' : ''}" data-a="comecar" data-x="${n}">Começar</button></div>`).join('') + (D.plano.obs ? `<p class="mut">${esc(D.plano.obs)}</p>` : '')
-    : SO ? '<div class="box g"><h3>Monte sua ficha</h3><p>Crie os dias de treino e adicione os exercícios, as séries e as repetições. Depois é só tocar em Começar.</p></div>' : '<div class="box g"><h3>Monte sua ficha</h3><p>O personal virtual cria uma ficha com base no seu objetivo, nos dias disponíveis e nas suas limitações. Você também pode anexar um treino em PDF ou imagem. Revise tudo antes de salvar.</p></div>'}
-<div class="row" style="margin-top:14px">${SO ? '' : `<button class="${ds.length ? '' : 'go'}" data-a="gerarTreino">${ds.length ? 'Criar nova ficha' : 'Criar com o personal'}</button>`}<button class="${SO && !ds.length ? 'go' : ''}" data-a="${ds.length ? 'livre' : 'editarPlano'}">${ds.length ? 'Treino livre' : 'Montar à mão'}</button>${ds.length ? '' : '<button data-a="livre">Treino livre</button>'}</div></section>
+    : SO ? '<div class="box g"><h3>Monte sua ficha</h3><p>Anexe a ficha que você já tem, em PDF ou imagem, ou crie os dias e os exercícios à mão. Revise tudo antes de salvar.</p></div>' : '<div class="box g"><h3>Monte sua ficha</h3><p>O personal virtual cria uma ficha com base no seu objetivo, nos dias disponíveis e nas suas limitações. Você também pode anexar um treino em PDF ou imagem. Revise tudo antes de salvar.</p></div>'}
+<div class="row" style="margin-top:14px">${SO ? `<button class="${ds.length ? '' : 'go'}" data-a="gerarTreino">Anexar PDF ou imagem</button>` : `<button class="${ds.length ? '' : 'go'}" data-a="gerarTreino">${ds.length ? 'Criar nova ficha' : 'Criar com o personal'}</button>`}<button data-a="${ds.length ? 'livre' : 'editarPlano'}">${ds.length ? 'Treino livre' : 'Montar à mão'}</button>${ds.length ? '' : '<button data-a="livre">Treino livre</button>'}</div></section>
 <section class="sec"><header><h2>Treinos feitos</h2></header>${D.treinos.slice(0, 40).map(liTreino).join('') || '<p class="mut">Seus treinos aparecem aqui depois de salvos.</p>'}</section><div style="height:24px"></div></div>`
 }
 
@@ -309,7 +309,58 @@ async function lePDF(file, vagas) {
     return { texto, imgs, info: `${doc.numPages} ${doc.numPages === 1 ? 'página' : 'páginas'}${ficou ? `. ${ficou} não ${ficou === 1 ? 'coube' : 'couberam'} no limite de leitura` : ''}` }
   } finally { tarefa.destroy() }
 }
+// Versão independente: lê os arquivos no aparelho, sem IA
+const OCR = 'https://cdn.jsdelivr.net/npm/', diz = t => { const e = $('#lendo'); if (e) e.textContent = t }
+async function lePaginas(file) { // linhas do PDF pela posição na página; sem texto, devolve a imagem
+  if (!pdfjs) { const m = await import(PDFJS + 'pdf.min.mjs'); m.GlobalWorkerOptions.workerSrc = PDFJS + 'pdf.worker.min.mjs'; pdfjs = m }
+  const tarefa = pdfjs.getDocument({ data: new Uint8Array(await file.arrayBuffer()), isEvalSupported: false }), doc = await tarefa.promise, out = []
+  try {
+    for (let i = 1; i <= Math.min(doc.numPages, 15); i++) {
+      const pg = await doc.getPage(i), ls = []
+      for (const t of (await pg.getTextContent()).items) {
+        if (!t.str?.trim()) continue
+        const x = t.transform[4], y = t.transform[5], h = Math.abs(t.transform[3]) || t.height || 10, l = ls.find(l => Math.abs(l.y - y) < h * .5)
+        l ? l.p.push({ x, s: t.str }) : ls.push({ y, p: [{ x, s: t.str }] })
+      }
+      const txt = ls.sort((a, b) => b.y - a.y).map(l => l.p.sort((a, b) => a.x - b.x).map(p => p.s.trim()).join(' ')).join('\n')
+      if (txt.length > 40) out.push(txt)
+      else { const v0 = pg.getViewport({ scale: 1 }), v = pg.getViewport({ scale: Math.min(4, 2200 / Math.max(v0.width, v0.height)) }), c = document.createElement('canvas'); c.width = v.width; c.height = v.height; await pg.render({ canvasContext: c.getContext('2d'), viewport: v }).promise; out.push(c) }
+      pg.cleanup()
+    }
+  } finally { tarefa.destroy() }
+  return out
+}
+async function paraOCR(file) {
+  const b = await createImageBitmap(file, { imageOrientation: 'from-image' }), m = Math.max(b.width, b.height), k = m > 2400 ? 2400 / m : m < 1400 ? Math.min(2.5, 1400 / m) : 1, c = document.createElement('canvas')
+  c.width = b.width * k; c.height = b.height * k; const x = c.getContext('2d'); x.fillStyle = '#fff'; x.fillRect(0, 0, c.width, c.height); x.drawImage(b, 0, 0, c.width, c.height); b.close(); return c
+}
+async function anexaLocal(files) {
+  const s = ui.sheet, erros = [], partes = []; let w; lendo = true; s.d.erro = ''; abre()
+  try {
+    for (const f of files) {
+      if (ui.sheet !== s) return
+      try {
+        if (f.size > 30e6) { erros.push(`${f.name}: passa de 30 MB.`); continue }
+        if (f.type === 'application/pdf' || /\.pdf$/i.test(f.name)) partes.push(...await lePaginas(f)); else if (f.type.startsWith('image/')) partes.push(await paraOCR(f)); else erros.push(`${f.name}: use PDF ou imagem.`)
+      } catch (e) { erros.push(`${f.name}: ${e?.name === 'PasswordException' ? 'o PDF tem senha. Use uma cópia sem senha.' : navigator.onLine ? 'não consegui abrir. Tente uma captura de tela.' : 'preciso de internet para baixar o leitor.'}`) }
+    }
+    const n = partes.filter(p => typeof p !== 'string').length; let i = 0
+    if (n) try {
+      diz('Preparando o leitor de imagens. Na primeira vez pode demorar um pouco.')
+      const T = (await import(OCR + 'tesseract.js@7.0.0/dist/tesseract.esm.min.js')).default
+      w = await T.createWorker('por', 1, { workerPath: OCR + 'tesseract.js@7.0.0/dist/worker.min.js', corePath: OCR + 'tesseract.js-core@7.0.0', langPath: OCR + '@tesseract.js-data/por@1.0.0/4.0.0_best_int', logger: m => m.status === 'recognizing text' && ui.sheet === s && diz(`Lendo a imagem ${i} de ${n}: ${Math.round(m.progress * 100)}%`) })
+      await w.setParameters({ tessedit_pageseg_mode: '4' })
+      for (let j = 0; j < partes.length; j++) if (typeof partes[j] !== 'string') { if (ui.sheet !== s) return; i++; partes[j] = (await w.recognize(partes[j])).data.text }
+    } catch { erros.push(navigator.onLine ? 'Não consegui ler as imagens neste aparelho.' : 'Preciso de internet para baixar o leitor de imagens.') }
+    if (ui.sheet !== s) return
+    const { dias, sobra } = C.fichaDeTexto(partes.filter(p => typeof p === 'string').join('\n')), ok = limpaPlano(dias)
+    lendo = false
+    if (ok.length) { ui.sheet = { k: 'plano', d: { dias: ok, obs: '', novo: 1, aviso: 'Leitura automática: confira nomes, séries, repetições e descansos.' + (sobra.length ? ` Não entendi ${sobra.length === 1 ? 'esta linha' : 'estas linhas'}: ${sobra.slice(0, 8).map(l => `“${l.slice(0, 60)}”`).join(', ')}.` : '') + (erros.length ? ' ' + erros.join(' ') : '') } }; abre() }
+    else { s.d.erro = erros.join(' ') || 'Não encontrei exercícios com séries e repetições. Tente uma imagem mais nítida ou monte à mão.'; abre() }
+  } finally { lendo = false; w?.terminate() }
+}
 async function anexa(files) {
+  if (SO) return anexaLocal(files)
   const s = ui.sheet, erros = []; lendo = true; s.d.erro = ''; abre()
   for (const f of files) {
     if (ui.sheet !== s) break
@@ -394,6 +445,10 @@ ${d.id ? '<button class="txt del" data-a="apagarRef">Apagar refeição</button>'
     return casca('Cadastrar pelo rótulo', `<p class="mut">Copie do rótulo os valores por 100 g. O alimento fica disponível na busca dos dois perfis.</p>${campo('n', 'Nome do alimento', 'maxlength="80"')}<div class="g2">${[['p', 'Proteína em g'], ['c', 'Carboidrato em g'], ['f', 'Gordura em g'], ['kcal', 'Calorias'], ['fib', 'Fibra em g'], ['sat', 'Saturada em g'], ['na', 'Sódio em mg'], ['ca', 'Cálcio em mg']].map(([k, r]) => campo(k, r, dec)).join('')}</div>`, '<button data-a="voltarRef">Voltar</button><button class="go" data-a="salvarRotulo">Salvar alimento</button>')
   },
   ficha(d) {
+    if (SO) return casca('Anexar ficha', `<p>Escolha o PDF, a foto ou a captura de tela do seu treino. O app procura os exercícios, as séries e as repetições e monta a ficha para você revisar.</p>
+<label class="anexo">${ic('clipe')}<span>Escolher PDF ou imagens</span><input type="file" id="anexar" accept="application/pdf,.pdf,image/*" multiple ${lendo ? 'disabled' : ''}></label>
+${lendo ? `<p class="box" role="status" id="lendo">Lendo os arquivos…</p>` : ''}${d.erro ? `<p class="warn" role="alert">${esc(d.erro)}</p>` : ''}
+<p class="mut">Funciona melhor com texto digitado e uma linha por exercício, como “Supino reto 4x10”. Letra de mão costuma falhar.</p><small>A leitura acontece neste aparelho, e o arquivo não é enviado a ninguém. Na primeira vez, precisa de internet para baixar o leitor.</small>`)
     return casca('Montar ficha', `<div class="g"><h3>Anexar treino</h3><p class="mut">Envie a ficha que você já tem, em PDF, foto ou captura de tela. Se não tiver, o personal cria do zero.</p>
 <label class="anexo">${ic('clipe')}<span>Escolher PDF ou imagens</span><input type="file" id="anexar" accept="application/pdf,.pdf,image/*" multiple ${lendo ? 'disabled' : ''}></label>
 ${lendo ? '<p class="box" role="status">Lendo os arquivos…</p>' : ''}${d.erro ? `<p class="warn" role="alert">${esc(d.erro)}</p>` : ''}
@@ -405,7 +460,7 @@ ${area('pedido', 'Pedido ao personal', 'Ex.: trocar o agachamento por causa do j
   peso() { return casca('Registrar peso', `<div class="g2">${campo('kg', 'Peso em kg', dec)}${campo('data', 'Dia', `type="date" max="${hoje()}"`)}</div>`, '<button class="go" data-a="salvarPeso">Salvar peso</button>') },
   espera(d) { return casca(d.t, '<div class="box" role="status"><p>O personal está lendo seu perfil e suas metas. Pode levar um ou dois minutos.</p></div>', '<button data-a="fechar">Cancelar</button>') },
   plano(d) {
-    return casca(d.novo ? 'Revise sua ficha' : 'Editar ficha', `${d.obs ? `<p class="box">${esc(d.obs)}</p>` : ''}${d.dias.map((x, i) => `<div class="g box"><div class="row" style="flex-wrap:nowrap"><input data-k="dias.${i}.nome" id="k-d${i}" value="${esc(x.nome)}" aria-label="Nome do dia"><button class="txt del" data-a="tirarDia" data-x="${i}">Remover</button></div>${x.ex.map((e, j) => `<div class="g" style="gap:6px"><input data-k="dias.${i}.ex.${j}.n" id="k-e${i}-${j}" value="${esc(e.n)}" placeholder="Exercício" aria-label="Exercício"><div class="row" style="flex-wrap:nowrap">${[['series', 'Séries'], ['reps', 'Repetições'], ['desc', 'Descanso, s']].map(([k, r]) => `<label style="font-size:13px">${r}<input data-k="dias.${i}.ex.${j}.${k}" id="k-${k}${i}-${j}" value="${esc(e[k])}"></label>`).join('')}<button class="txt del" data-a="tirarEx" data-x="${i}.${j}" aria-label="Remover ${esc(e.n)}">✕</button></div>${e.obs ? `<small>${esc(e.obs)}</small>` : ''}</div>`).join('')}<button data-a="maisEx" data-x="${i}">Adicionar exercício</button></div>`).join('')}${d.dias.length < 7 ? '<button data-a="maisDia">Adicionar dia de treino</button>' : ''}`, '<button class="go" data-a="salvarPlano">Salvar ficha</button>')
+    return casca(d.novo ? 'Revise sua ficha' : 'Editar ficha', `${d.aviso ? `<p class="warn">${esc(d.aviso)}</p>` : ''}${d.obs ? `<p class="box">${esc(d.obs)}</p>` : ''}${d.dias.map((x, i) => `<div class="g box"><div class="row" style="flex-wrap:nowrap"><input data-k="dias.${i}.nome" id="k-d${i}" value="${esc(x.nome)}" aria-label="Nome do dia"><button class="txt del" data-a="tirarDia" data-x="${i}">Remover</button></div>${x.ex.map((e, j) => `<div class="g" style="gap:6px"><input data-k="dias.${i}.ex.${j}.n" id="k-e${i}-${j}" value="${esc(e.n)}" placeholder="Exercício" aria-label="Exercício"><div class="row" style="flex-wrap:nowrap">${[['series', 'Séries'], ['reps', 'Repetições'], ['desc', 'Descanso, s']].map(([k, r]) => `<label style="font-size:13px">${r}<input data-k="dias.${i}.ex.${j}.${k}" id="k-${k}${i}-${j}" value="${esc(e[k])}"></label>`).join('')}<button class="txt del" data-a="tirarEx" data-x="${i}.${j}" aria-label="Remover ${esc(e.n)}">✕</button></div>${e.obs ? `<small>${esc(e.obs)}</small>` : ''}</div>`).join('')}<button data-a="maisEx" data-x="${i}">Adicionar exercício</button></div>`).join('')}${d.dias.length < 7 ? '<button data-a="maisDia">Adicionar dia de treino</button>' : ''}`, '<button class="go" data-a="salvarPlano">Salvar ficha</button>')
   },
   sessao(d) {
     return casca(d.nome || 'Treino livre', `<div class="g2">${campo('nome', 'Nome do treino', 'maxlength="60"')}${campo('data', 'Dia', `type="date" max="${hoje()}"`)}</div><div id="rel" class="box row sb" hidden></div>

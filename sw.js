@@ -5,7 +5,7 @@ self.addEventListener('activate', e => e.waitUntil(caches.keys().then(ks => Prom
 self.addEventListener('fetch', e => {
   const r = e.request, u = new URL(r.url); if (r.method !== 'GET') return
   if (u.origin !== location.origin) {
-    if (/^fonts\.(googleapis|gstatic)\.com$/.test(u.host)) e.respondWith(caches.open(C).then(async c => await c.match(r) || fetch(r).then(x => { if (x.ok || x.type === 'opaque') c.put(r, x.clone()); return x })))
+    if (/^(fonts\.(googleapis|gstatic)\.com|cdn\.jsdelivr\.net)$/.test(u.host)) e.respondWith(caches.open(C).then(async c => await c.match(r) || fetch(r).then(x => { if (x.ok || x.type === 'opaque') c.put(r, x.clone()); return x })))
     return
   }
   e.respondWith((async () => {
