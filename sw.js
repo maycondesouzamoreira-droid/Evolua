@@ -1,5 +1,5 @@
 // Funciona sem internet: tenta a rede e, se ela falhar ou demorar, usa a última versão guardada
-const C = 'evolua-1', BASE = ['./', 'app.js', 'calc.js', 'local.js', 'alimentos.json', 'icone-192.png', 'manifest.webmanifest']
+const C = 'evolua-2', BASE = ['./', 'app.js', 'calc.js', 'local.js', 'ia.js', 'ia-sdk.js', 'alimentos.json', 'icone-192.png', 'manifest.webmanifest']
 self.addEventListener('install', e => e.waitUntil(caches.open(C).then(c => c.addAll(BASE.map(u => new Request(u, { cache: 'no-cache' })))).then(() => skipWaiting())))
 self.addEventListener('activate', e => e.waitUntil(caches.keys().then(ks => Promise.all(ks.filter(k => k.startsWith('evolua-') && k !== C).map(k => caches.delete(k)))).then(() => clients.claim())))
 self.addEventListener('fetch', e => {

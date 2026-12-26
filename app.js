@@ -17,7 +17,8 @@ const IC = {
 const ic = n => `<svg class="i" viewBox="0 0 24 24" aria-hidden="true">${IC[n]}</svg>`
 
 // ---------- estado ----------
-const SO = !!window.EVOLUA_LOCAL // versão independente: dados no aparelho, sem IA
+const SO = !!window.EVOLUA_LOCAL // versão independente: dados no aparelho; IA só com a chave da pessoa
+const SI = () => SO && !window.EVOLUA_IA.tem() // sem IA
 let db, sample, lim = null, podeGravar = null, foods = [], porId = new Map(), rascunhoFoto = null, ctl = null, chatCtl = null, parcial = ''
 const D = { pessoas: null, refs: [], treinos: [], pesos: [], agua: [], plano: null, dieta: null, conversa: null, alimentos: [] }
 let ui = { pid: LS.get('pid'), tab: 'hoje', data: null, sheet: null, chat: '' }
@@ -26,7 +27,7 @@ const hoje = () => C.dia(), data = () => ui.data || hoje()
 const base = () => 'pessoas/' + ui.pid
 const metas = () => C.metas(eu() || {})
 const lista = () => D.alimentos.concat(foods)
-const guarda = () => LS.set('ui', /^(copia|trazer)$/.test(ui.sheet?.k) ? null : ui.sheet || ui.chat ? { ...ui, em: Date.now() } : null)
+const guarda = () => LS.set('ui', /^(copia|trazer|ia)$/.test(ui.sheet?.k) ? null : ui.sheet || ui.chat ? { ...ui, em: Date.now() } : null)
 
 function toast(msg, acao, fn) {
   const t = $('#toast'); t.innerHTML = `<span>${esc(msg)}</span>${acao ? `<button>${esc(acao)}</button>` : ''}`; (dlg.open ? dlg : document.body).append(t); t.hidden = false
@@ -45,7 +46,7 @@ function grava(path, val) {
   }
   return fila[path] = (fila[path] || Promise.resolve()).then(run)
 }
-const MSG = { sem_treino: 'Não encontrei um treino nos anexos. Tente uma imagem mais nítida ou outro arquivo.', not_granted: 'O uso da IA não foi permitido. Recarregue o app para autorizar.', rate_limited: 'Limite de uso da IA atingido. Tente mais tarde.', session_expired: 'Entre de novo na sua conta Claude.', image_rejected: 'Não consegui ler essa imagem. Tente outra foto.', images_unavailable: 'Este aparelho não consegue enviar fotos por aqui. Descreva a refeição por texto.', invalid_json: 'A resposta veio incompleta. Tente de novo.', refused: 'O personal não respondeu a esse pedido. Escreva de outro jeito.', sampling_disabled: 'A IA não está disponível nesta conta.' }
+const MSG = { sem_treino: 'Não encontrei um treino nos anexos. Tente uma imagem mais nítida ou outro arquivo.', not_granted: 'O uso da IA não foi permitido. Recarregue o app para autorizar.', rate_limited: 'Limite de uso da IA atingido. Tente mais tarde.', session_expired: 'Entre de novo na sua conta Claude.', image_rejected: 'Não consegui ler essa imagem. Tente outra foto.', images_unavailable: 'Este aparelho não consegue enviar fotos por aqui. Descreva a refeição por texto.', invalid_json: 'A resposta veio incompleta. Tente de novo.', refused: 'O personal não respondeu a esse pedido. Escreva de outro jeito.', chave_invalida: 'A chave da IA não foi aceita. Toque no seu nome e confira em Inteligência artificial.', sem_credito: 'Os créditos da IA acabaram. Compre mais em platform.claude.com.', sem_rede: 'Sem internet. A IA precisa de conexão.', muitos_pedidos: 'Muitos pedidos seguidos. Espere um minuto e tente de novo.', ocupada: 'A IA está sobrecarregada agora. Tente de novo em instantes.', sampling_disabled: 'A IA não está disponível nesta conta.' }
 const erroIA = e => MSG[e?.code] || 'Algo falhou ao falar com a IA. Tente de novo.'
 
 // ---------- dados ao vivo ----------
@@ -96,10 +97,11 @@ function pinta() {
   if (!D.pessoas) return
   if (main.contains(document.activeElement) && /INPUT|TEXTAREA|SELECT/.test(document.activeElement.tagName) && document.activeElement.type !== 'file') { suja = true; return }
   suja = false
+  if (ui.tab === 'personal' && SI()) ui.tab = 'hoje'
   const p = eu(), chat = !!p && ui.tab === 'personal'
   barraCheia(); $('#nav').hidden = !p; $('#ask').hidden = !chat
   if (!p) { main.innerHTML = telaQuem(); return }
-  $('#nav div').innerHTML = [['hoje', 'Hoje'], ['treino', 'Treino'], ['evolucao', 'Evolução'], ['personal', 'Personal']].slice(0, SO ? 3 : 4).map(([k, n]) => `<button data-a="tab" data-x="${k}" ${ui.tab === k ? 'aria-current="page"' : ''}>${ic(k)}${n}</button>`).join('')
+  $('#nav div').innerHTML = [['hoje', 'Hoje'], ['treino', 'Treino'], ['evolucao', 'Evolução'], ['personal', 'Personal']].slice(0, SI() ? 3 : 4).map(([k, n]) => `<button data-a="tab" data-x="${k}" ${ui.tab === k ? 'aria-current="page"' : ''}>${ic(k)}${n}</button>`).join('')
   const y = main.scrollTop, abertos = [...main.querySelectorAll('details[open]')].map(d => d.id)
   main.innerHTML = ({ hoje: telaHoje, treino: telaTreino, evolucao: telaEvolucao, personal: telaPersonal })[ui.tab]()
   abertos.forEach(i => { const e = i && document.getElementById(i); if (e) e.open = true })
@@ -110,7 +112,7 @@ function pinta() {
 main.addEventListener('focusout', () => setTimeout(() => suja && pinta(), 0))
 
 const logo = '<svg aria-hidden="true" viewBox="0 0 512 512"><rect width="512" height="512" rx="116" fill="#8a0e35"/><g transform="translate(-6 6)"><g transform="rotate(45 256 256)" fill="#ffc72e"><rect x="238" y="180" width="36" height="268" rx="18"/><path d="M190 48a14 14 0 0 1 28 0v68h24V48a14 14 0 0 1 28 0v68h24V48a14 14 0 0 1 28 0v84a66 62 0 0 1-132 0z"/></g><g transform="rotate(-45 256 256)"><rect x="222" y="176" width="68" height="160" fill="#8a0e35"/><g fill="#fff"><rect x="238" y="80" width="36" height="352" rx="10"/><rect x="186" y="118" width="140" height="46" rx="17"/><rect x="208" y="72" width="96" height="36" rx="15"/><rect x="186" y="348" width="140" height="46" rx="17"/><rect x="208" y="404" width="96" height="36" rx="15"/></g></g></g></svg>'
-const telaQuem = () => `<div class="quem"><div class="w">${logo}<h1>${D.pessoas.length ? 'Quem está usando?' : 'Evolua'}</h1><p>${D.pessoas.length ? `Cada perfil tem metas, refeições e treinos próprios. ${SO ? 'Os dados ficam só neste aparelho.' : 'Quem tem acesso ao app consegue ver os dois.'}` : SO ? 'Registre suas refeições e seus treinos e acompanhe suas metas. Os dados ficam só neste aparelho.' : 'Fotografe o prato, registre o treino e acompanhe suas metas. Comece criando o seu perfil.'}</p>
+const telaQuem = () => `<div class="quem"><div class="w">${logo}<h1>${D.pessoas.length ? 'Quem está usando?' : 'Evolua'}</h1><p>${D.pessoas.length ? `Cada perfil tem metas, refeições e treinos próprios. ${SO ? 'Os dados ficam só neste aparelho.' : 'Quem tem acesso ao app consegue ver os dois.'}` : SI() ? 'Registre suas refeições e seus treinos e acompanhe suas metas. Os dados ficam só neste aparelho.' : 'Fotografe o prato, registre o treino e acompanhe suas metas. Comece criando o seu perfil.'}</p>
 ${avisoGravar()}${D.pessoas.map(p => `<button data-a="entrar" data-x="${esc(p.id)}">${esc(p.nome)}</button>`).join('')}<button class="go" data-a="novoPerfil">${D.pessoas.length ? 'Criar outro perfil' : 'Criar meu perfil'}</button>${SO ? '<button data-a="trazer">Trazer dados de outro Evolua</button>' + btInstalar() : ''}</div></div>`
 const btInstalar = () => window.EVOLUA_INSTALAR ? '<button data-a="instalar">Instalar na tela inicial</button>' : ''
 const avisoGravar = () => podeGravar === false ? '<p class="warn" style="color:var(--ink)">Sua conta só pode ver este app. Para salvar, peça acesso de edição a quem compartilhou.</p>' : ''
@@ -128,9 +130,9 @@ function telaHoje() {
   return `<div class="hero"><div class="w"><div class="top"><div class="dt"><button data-a="dia" data-x="-1" aria-label="Dia anterior">‹</button><b>${esc(nomeDia(d))}</b><button data-a="dia" data-x="1" aria-label="Próximo dia" ${d >= hoje() ? 'disabled' : ''}>›</button></div><button class="quem1" data-a="trocarPessoa" aria-label="Trocar de perfil">${esc(p.nome)}</button></div>
 <div class="pl"><svg viewBox="0 0 200 200" role="img" aria-label="${f0(S.t.kcal)} de ${f0(m?.kcal)} calorias"><circle cx="100" cy="100" r="99" fill="var(--card)"/>${anel(89, 'p')}${anel(77, 'c')}${anel(65, 'f')}<text x="100" y="105" text-anchor="middle" fill="var(--ink)" font-size="36" font-weight="800" font-family="Gabarito,sans-serif">${f0(Math.abs(resta))}</text><text x="100" y="124" text-anchor="middle" fill="var(--mut)" font-size="13">${resta >= 0 ? 'kcal restantes' : 'kcal acima'}</text></svg>
 <div class="mac">${[['p', 'Proteína'], ['c', 'Carboidrato'], ['f', 'Gordura']].map(([k, n]) => `<div><span><i style="background:var(--${k})"></i>${n}</span><br><b>${f0(S.t[k])}</b> de ${f0(m?.[k])} g</div>`).join('')}<div>${f0(S.t.kcal)} de ${f0(m?.kcal)} kcal</div></div></div>
-${SO ? `<div class="cta so"><button class="go" data-a="refeicao" data-x="busca">${ic('lupa')}Registrar refeição</button></div></div></div>` : `<div class="cta"><label>${ic('foto')}Foto<input type="file" id="foto" accept="image/*" aria-label="Registrar refeição por foto"></label><button data-a="refeicao" data-x="texto">${ic('texto')}Descrever</button><button data-a="refeicao" data-x="busca">${ic('lupa')}Buscar</button></div></div></div>`}
+${SI() ? `<div class="cta so"><button class="go" data-a="refeicao" data-x="busca">${ic('lupa')}Registrar refeição</button></div></div></div>` : `<div class="cta"><label>${ic('foto')}Foto<input type="file" id="foto" accept="image/*" aria-label="Registrar refeição por foto"></label><button data-a="refeicao" data-x="texto">${ic('texto')}Descrever</button><button data-a="refeicao" data-x="busca">${ic('lupa')}Buscar</button></div></div></div>`}
 <div class="w">${avisoGravar() ? '<div class="sec">' + avisoGravar() + '</div>' : ''}
-<section class="sec"><header><h2>Refeições</h2></header>${rs.map(r => { const s = C.soma(r.itens || []).t; return `<button class="li" data-a="abrirRef" data-x="${esc(r.id)}"><span class="t"><b>${esc(r.tipo)}</b> <small>${esc(r.hora)}</small><p class="mut">${esc((r.itens || []).map(i => i.n).join(', '))}</p></span><span class="num">${f0(s.kcal)} kcal</span></button>` }).join('') || `<p class="mut">Nada registrado neste dia. ${SO ? 'Toque em Registrar refeição e busque o que comeu.' : 'Tire uma foto do prato ou descreva o que comeu.'}</p>`}
+<section class="sec"><header><h2>Refeições</h2></header>${rs.map(r => { const s = C.soma(r.itens || []).t; return `<button class="li" data-a="abrirRef" data-x="${esc(r.id)}"><span class="t"><b>${esc(r.tipo)}</b> <small>${esc(r.hora)}</small><p class="mut">${esc((r.itens || []).map(i => i.n).join(', '))}</p></span><span class="num">${f0(s.kcal)} kcal</span></button>` }).join('') || `<p class="mut">Nada registrado neste dia. ${SI() ? 'Toque em Registrar refeição e busque o que comeu.' : 'Tire uma foto do prato ou descreva o que comeu.'}</p>`}
 ${!rs.length && doDia(C.somaDias(d, -1)).length ? '<p><button data-a="copiarOntem">Repetir refeições do dia anterior</button></p>' : ''}</section>
 <section class="sec"><header><h2>Água</h2><span class="num">${f1(agua / 1000)} L</span></header><div class="row"><button data-a="agua" data-x="250">+ 250 ml</button><button data-a="agua" data-x="500">+ 500 ml</button><button class="txt" data-a="agua" data-x="-250" ${agua ? '' : 'disabled'}>Tirar 250 ml</button></div></section>
 <section class="sec"><header><h2>Treino</h2></header>${tr.map(liTreino).join('') || proximo()}</section>
@@ -140,7 +142,7 @@ function micros(S, m) {
   return `<div class="mi">${C.NUT.slice(4).map(([k, n, u]) => {
     const l = C.LIMITE[k], q = S.t[k] / m[k], f = S.falta[k]
     return `<div><div class="row sb"><span>${n}</span><span>${l ? 'até ' : ''}<b>${fx(S.t[k])}</b> / ${f0(m[k]) === '1' ? f1(m[k]) : fx(m[k])} ${u}</span></div><div class="bar"><i class="${l ? q > 1 ? 'over' : 'lim' : ''}" style="width:${Math.min(100, q * 100)}%"></i></div>${l && q > 1 ? '<small>Acima do limite</small>' : f ? `<small>Sem dado em ${f} de ${S.n} ${S.n > 1 ? 'alimentos' : 'alimento'}</small>` : ''}</div>`
-  }).join('')}</div><details id="dmic"><summary>De onde vêm estes números</summary><div class="g mut"><p>Os alimentos usam a Tabela Brasileira de Composição de Alimentos (TACO, Unicamp). ${SO ? 'O que não está nela você cadastra pelo rótulo.' : 'Quando um alimento não está nela, a IA estima e o item aparece como estimativa.'}</p><p>Onde falta dado, o total real pode ser maior. O sódio não inclui o sal que você põe no preparo, a menos que registre o sal. A tabela não traz vitamina D, B12 e folato.</p><p>As referências são para adultos saudáveis (DRI, dos Estados Unidos) e o limite de sódio é o da OMS.</p></div></details>`
+  }).join('')}</div><details id="dmic"><summary>De onde vêm estes números</summary><div class="g mut"><p>Os alimentos usam a Tabela Brasileira de Composição de Alimentos (TACO, Unicamp). ${SI() ? 'O que não está nela você cadastra pelo rótulo.' : 'Quando um alimento não está nela, a IA estima e o item aparece como estimativa.'}</p><p>Onde falta dado, o total real pode ser maior. O sódio não inclui o sal que você põe no preparo, a menos que registre o sal. A tabela não traz vitamina D, B12 e folato.</p><p>As referências são para adultos saudáveis (DRI, dos Estados Unidos) e o limite de sódio é o da OMS.</p></div></details>`
 }
 const liTreino = t => { const n = t.ex.reduce((a, e) => a + e.sets.length, 0); return `<button class="li" data-a="abrirTreino" data-x="${esc(t.id)}"><span class="t"><b>${esc(t.nome)}</b> <small>${esc(curta(t.data))}</small><p class="mut">${esc(t.ex.map(e => e.n).join(', '))}</p></span><span class="num">${n} ${n === 1 ? 'série' : 'séries'}</span></button>` }
 function idxProx() {
@@ -157,8 +159,8 @@ function telaTreino() {
   const ds = D.plano?.dias || [], i = idxProx()
   return `<div class="w"><section class="sec"><header><h1 style="font-size:32px">Treino</h1>${ds.length ? '<button class="txt" data-a="editarPlano">Editar ficha</button>' : ''}</header>
 ${ds.length ? ds.map((d, n) => `<div class="li" style="align-items:start"><div class="t"><h3>${esc(d.nome)}</h3>${n === i ? '<span class="tag e">Próximo</span>' : ''}<p class="mut">${d.ex.map(e => `${esc(e.n)} <span style="white-space:nowrap">${esc(e.series)}×${esc(e.reps)}</span>`).join(' · ')}</p></div><button class="${n === i ? 'go' : ''}" data-a="comecar" data-x="${n}">Começar</button></div>`).join('') + (D.plano.obs ? `<p class="mut">${esc(D.plano.obs)}</p>` : '')
-    : SO ? '<div class="box g"><h3>Monte sua ficha</h3><p>Anexe a ficha que você já tem, em PDF ou imagem, ou crie os dias e os exercícios à mão. Revise tudo antes de salvar.</p></div>' : '<div class="box g"><h3>Monte sua ficha</h3><p>O personal virtual cria uma ficha com base no seu objetivo, nos dias disponíveis e nas suas limitações. Você também pode anexar um treino em PDF ou imagem. Revise tudo antes de salvar.</p></div>'}
-<div class="row" style="margin-top:14px">${SO ? `<button class="${ds.length ? '' : 'go'}" data-a="gerarTreino">Anexar PDF ou imagem</button>` : `<button class="${ds.length ? '' : 'go'}" data-a="gerarTreino">${ds.length ? 'Criar nova ficha' : 'Criar com o personal'}</button>`}<button data-a="${ds.length ? 'livre' : 'editarPlano'}">${ds.length ? 'Treino livre' : 'Montar à mão'}</button>${ds.length ? '' : '<button data-a="livre">Treino livre</button>'}</div></section>
+    : SI() ? '<div class="box g"><h3>Monte sua ficha</h3><p>Anexe a ficha que você já tem, em PDF ou imagem, ou crie os dias e os exercícios à mão. Revise tudo antes de salvar.</p></div>' : '<div class="box g"><h3>Monte sua ficha</h3><p>O personal virtual cria uma ficha com base no seu objetivo, nos dias disponíveis e nas suas limitações. Você também pode anexar um treino em PDF ou imagem. Revise tudo antes de salvar.</p></div>'}
+<div class="row" style="margin-top:14px">${SI() ? `<button class="${ds.length ? '' : 'go'}" data-a="gerarTreino">Anexar PDF ou imagem</button>` : `<button class="${ds.length ? '' : 'go'}" data-a="gerarTreino">${ds.length ? 'Criar nova ficha' : 'Criar com o personal'}</button>`}<button data-a="${ds.length ? 'livre' : 'editarPlano'}">${ds.length ? 'Treino livre' : 'Montar à mão'}</button>${ds.length ? '' : '<button data-a="livre">Treino livre</button>'}</div></section>
 <section class="sec"><header><h2>Treinos feitos</h2></header>${D.treinos.slice(0, 40).map(liTreino).join('') || '<p class="mut">Seus treinos aparecem aqui depois de salvos.</p>'}</section><div style="height:24px"></div></div>`
 }
 
@@ -360,7 +362,7 @@ async function anexaLocal(files) {
   } finally { lendo = false; w?.terminate() }
 }
 async function anexa(files) {
-  if (SO) return anexaLocal(files)
+  if (SI()) return anexaLocal(files)
   const s = ui.sheet, erros = []; lendo = true; s.d.erro = ''; abre()
   for (const f of files) {
     if (ui.sheet !== s) break
@@ -424,9 +426,9 @@ ${d.sexo === 'f' ? `<label class="ck"><input type="checkbox" data-k="gest" id="k
 ${sel('obj', 'Objetivo', Object.entries(C.OBJ))}${sel('ativ', 'Atividade na semana', Object.entries(C.ATIV).sort((a, b) => a[0] - b[0]))}
 <div id="metas">${caixaMetas(M)}</div><label class="ck"><input type="checkbox" data-k="usaManual" id="k-usaManual" ${d.usaManual ? 'checked' : ''}>Usar metas passadas por um profissional</label>
 ${d.usaManual ? `<div class="g2">${campo('man.kcal', 'Calorias', dec)}${campo('man.p', 'Proteína em g', dec)}${campo('man.c', 'Carboidrato em g', dec)}${campo('man.f', 'Gordura em g', dec)}</div>` : ''}
-${SO ? '' : `<h3>Alimentação</h3>${area('restr', 'Alergias e restrições', 'Ex.: intolerância à lactose')}${area('pref', 'Preferências', 'Ex.: não gosto de peixe, almoço fora de casa')}`}
-<h3>Treino</h3><div class="g2">${sel('dias', 'Dias por semana', [1, 2, 3, 4, 5, 6].map(x => [x, x]))}${SO ? '' : sel('tempo', 'Minutos por treino', [30, 45, 60, 75, 90].map(x => [x, x])) + sel('nivel', 'Experiência', ['Iniciante', 'Intermediário', 'Avançado'].map(x => [x, x])) + sel('local', 'Onde treina', ['Academia', 'Casa com halteres', 'Casa sem equipamento', 'Ao ar livre'].map(x => [x, x]))}</div>
-${SO ? '<p class="mut">Estas informações ficam só neste aparelho.</p>' : area('lesao', 'Lesões e condições de saúde', 'Ex.: dor no joelho direito, pressão alta') + '<p class="mut">Estas informações são usadas nas respostas do personal virtual e ficam visíveis para quem tem acesso ao app.</p>'}
+${SI() ? '' : `<h3>Alimentação</h3>${area('restr', 'Alergias e restrições', 'Ex.: intolerância à lactose')}${area('pref', 'Preferências', 'Ex.: não gosto de peixe, almoço fora de casa')}`}
+<h3>Treino</h3><div class="g2">${sel('dias', 'Dias por semana', [1, 2, 3, 4, 5, 6].map(x => [x, x]))}${SI() ? '' : sel('tempo', 'Minutos por treino', [30, 45, 60, 75, 90].map(x => [x, x])) + sel('nivel', 'Experiência', ['Iniciante', 'Intermediário', 'Avançado'].map(x => [x, x])) + sel('local', 'Onde treina', ['Academia', 'Casa com halteres', 'Casa sem equipamento', 'Ao ar livre'].map(x => [x, x]))}</div>
+${SI() ? '<p class="mut">Estas informações ficam só neste aparelho.</p>' : area('lesao', 'Lesões e condições de saúde', 'Ex.: dor no joelho direito, pressão alta') + `<p class="mut">Estas informações são usadas nas respostas do personal virtual${SO ? '.' : ''} ${SO ? 'Elas são enviadas à Anthropic quando você usa a IA.' : 'e ficam visíveis para quem tem acesso ao app.'}</p>`}
 ${d.id ? `<button class="txt del" data-a="apagarPerfil">${d.conf ? 'Tocar de novo para apagar perfil e todos os registros' : 'Apagar este perfil'}</button>` : ''}`, '<button class="go" data-a="salvarPerfil">Salvar perfil</button>')
   },
   refeicao(d) {
@@ -437,15 +439,15 @@ ${rascunhoFoto && rascunhoFoto.s === ui.sheet ? `<img class="foto" src="${rascun
 ${busy ? '<div class="box row sb" role="status"><span>Identificando os alimentos. Costuma levar até um minuto.</span><button data-a="pararIA">Parar</button></div>' : ''}${d.erro ? `<p class="warn" role="alert">${esc(d.erro)}</p>` : ''}
 ${d.itens.length ? `<div class="g"><h3>O que tem no prato</h3>${d.itens.some(i => i.conf) ? '<p class="mut">Peso estimado por IA. Confira e corrija antes de salvar.</p>' : ''}${d.obs ? `<p class="mut">${esc(d.obs)}</p>` : ''}${d.itens.map((i, n) => `<div class="it"><div class="row sb"><b>${esc(i.n)}</b><span class="num" id="ik${n}">${kI(i)}</span></div><div class="row"><input data-k="itens.${n}.g" id="k-g${n}" ${dec} value="${esc(i.g)}" aria-label="Gramas de ${esc(i.n)}"> g <span class="mut" style="flex:1">${esc(i.med || '')}</span></div><div class="row sb"><span class="tag ${i.src === 'ia' ? 'e' : ''}">${{ taco: 'Tabela TACO', ia: 'Nutrientes estimados', ref: 'Valor típico', rotulo: 'Do rótulo' }[i.src] || ''}</span>${i.conf === 'baixa' ? '<span class="tag e">Pouca certeza</span>' : ''}<span><button class="txt" data-a="trocarItem" data-x="${n}">Trocar</button><button class="txt del" data-a="tirarItem" data-x="${n}">Remover</button></span></div>${i.ref && C.norm(i.ref) !== C.norm(i.n) ? `<small>Calculado como: ${esc(i.ref)}</small>` : ''}</div>`).join('')}</div>` : ''}
 <div class="g"><label>${d.troca != null ? 'Trocar “' + esc(d.itens[d.troca]?.n) + '” por' : 'Buscar alimento'}<input data-k="q" id="k-q" type="search" placeholder="Ex.: arroz, frango grelhado" value="${esc(d.q)}" autocomplete="off"></label><div class="res" id="res" ${d.q ? '' : 'hidden'}>${resultados(res, d.q)}</div></div>
-${SO ? '' : `<div class="g">${area('desc', 'Ou descreva com suas palavras', 'Ex.: 2 ovos mexidos, 1 pão francês com manteiga e café com leite')}<div class="row"><button data-a="descrever" ${busy ? 'disabled' : ''}>Calcular pela descrição</button></div></div>
-<small>Fotos e descrições vão para a IA (Claude) e usam o limite da sua conta. O app não guarda a foto.</small>`}
+${SI() ? '' : `<div class="g">${area('desc', 'Ou descreva com suas palavras', 'Ex.: 2 ovos mexidos, 1 pão francês com manteiga e café com leite')}<div class="row"><button data-a="descrever" ${busy ? 'disabled' : ''}>Calcular pela descrição</button></div></div>
+<small>Fotos e descrições vão para a IA (Claude) e usam ${SO ? 'os créditos da sua chave' : 'o limite da sua conta'}. O app não guarda a foto.</small>`}
 ${d.id ? '<button class="txt del" data-a="apagarRef">Apagar refeição</button>' : ''}`, `<span id="tot">${totR(s)}</span><button class="go" data-a="salvarRef" ${d.itens.length && !busy ? '' : 'disabled'}>Salvar</button>`)
   },
   rotulo() {
     return casca('Cadastrar pelo rótulo', `<p class="mut">Copie do rótulo os valores por 100 g. O alimento fica disponível na busca dos dois perfis.</p>${campo('n', 'Nome do alimento', 'maxlength="80"')}<div class="g2">${[['p', 'Proteína em g'], ['c', 'Carboidrato em g'], ['f', 'Gordura em g'], ['kcal', 'Calorias'], ['fib', 'Fibra em g'], ['sat', 'Saturada em g'], ['na', 'Sódio em mg'], ['ca', 'Cálcio em mg']].map(([k, r]) => campo(k, r, dec)).join('')}</div>`, '<button data-a="voltarRef">Voltar</button><button class="go" data-a="salvarRotulo">Salvar alimento</button>')
   },
   ficha(d) {
-    if (SO) return casca('Anexar ficha', `<p>Escolha o PDF, a foto ou a captura de tela do seu treino. O app procura os exercícios, as séries e as repetições e monta a ficha para você revisar.</p>
+    if (SI()) return casca('Anexar ficha', `<p>Escolha o PDF, a foto ou a captura de tela do seu treino. O app procura os exercícios, as séries e as repetições e monta a ficha para você revisar.</p>
 <label class="anexo">${ic('clipe')}<span>Escolher PDF ou imagens</span><input type="file" id="anexar" accept="application/pdf,.pdf,image/*" multiple ${lendo ? 'disabled' : ''}></label>
 ${lendo ? `<p class="box" role="status" id="lendo">Lendo os arquivos…</p>` : ''}${d.erro ? `<p class="warn" role="alert">${esc(d.erro)}</p>` : ''}
 <p class="mut">Funciona melhor com texto digitado e uma linha por exercício, como “Supino reto 4x10”. Letra de mão costuma falhar.</p><small>A leitura acontece neste aparelho, e o arquivo não é enviado a ninguém. Na primeira vez, precisa de internet para baixar o leitor.</small>`)
@@ -455,7 +457,7 @@ ${lendo ? '<p class="box" role="status">Lendo os arquivos…</p>' : ''}${d.erro 
 ${anexos.length ? `<div>${anexos.map((a, i) => `<div class="li">${a.url ? `<img src="${a.url}" alt="" style="width:54px;height:54px;object-fit:cover;border-radius:8px">` : ''}<div class="t"><b style="overflow-wrap:anywhere">${esc(a.nome)}</b><p class="mut">${esc(a.info)}</p></div><button class="txt del" data-a="tirarAnexo" data-x="${i}">Remover</button></div>`).join('')}</div>` : ''}</div>
 ${anexos.length ? sel('modo', 'O que fazer com o anexo', [['adaptar', 'Adaptar ao meu perfil'], ['copiar', 'Copiar como está']]) : ''}
 ${area('pedido', 'Pedido ao personal', 'Ex.: trocar o agachamento por causa do joelho, focar em glúteos')}
-<small>Os anexos vão para a IA (Claude) e usam o limite da sua conta. O app guarda só a ficha pronta, não os arquivos.</small>`, `<button class="go" data-a="montarFicha" ${lendo ? 'disabled' : ''}>Montar ficha</button>`)
+<small>Os anexos vão para a IA (Claude) e usam ${SO ? 'os créditos da sua chave' : 'o limite da sua conta'}. O app guarda só a ficha pronta, não os arquivos.</small>`, `<button class="go" data-a="montarFicha" ${lendo ? 'disabled' : ''}>Montar ficha</button>`)
   },
   peso() { return casca('Registrar peso', `<div class="g2">${campo('kg', 'Peso em kg', dec)}${campo('data', 'Dia', `type="date" max="${hoje()}"`)}</div>`, '<button class="go" data-a="salvarPeso">Salvar peso</button>') },
   espera(d) { return casca(d.t, '<div class="box" role="status"><p>O personal está lendo seu perfil e suas metas. Pode levar um ou dois minutos.</p></div>', '<button data-a="fechar">Cancelar</button>') },
@@ -614,7 +616,31 @@ const acoes = {
   pergunta(x) { pergunta(x) },
   async limparChat() { if (chatCtl) return; const v = copia(D.conversa); if (await grava(base() + '/conversas/atual', null)) toast('Conversa apagada.', 'Desfazer', () => grava(base() + '/conversas/atual', v)) }
 }
-FOLHA.trocar = () => casca('Perfis', `${D.pessoas.map(p => `<div class="li"><b class="t">${esc(p.nome)}</b>${p.id === ui.pid ? '<button data-a="editarPerfil">Editar perfil e metas</button>' : `<button data-a="mudar" data-x="${esc(p.id)}">Usar este</button>`}</div>`).join('')}<button data-a="novoPerfil">Criar outro perfil</button>${SO ? `${btInstalar()}<h3>Seus dados</h3><p class="mut">Ficam só neste aparelho. Guarde uma cópia de vez em quando: limpar os dados do navegador apaga tudo.</p><button data-a="copia">Guardar uma cópia</button><button data-a="trazer">Trazer uma cópia</button>` : `<button data-a="copia">Copiar meus dados</button><label class="ck"><input type="checkbox" id="sobe" ${document.documentElement.classList.contains('sobe') ? 'checked' : ''}>Subir o menu, se algo cobrir a parte de baixo</label>${podeCheia ? `<label class="ck"><input type="checkbox" id="cheia" ${(LS.get('cheia') ?? matchMedia('(max-width:700px)').matches) ? 'checked' : ''}>Usar em tela cheia</label><label class="ck"><input type="checkbox" id="barras" ${comBarras() ? 'checked' : ''}>Manter visíveis as barras do telefone</label><button data-a="moldura">Mostrar moldura e caixa de edição do Claude</button>` : ''}<claude-share></claude-share>`}`)
+FOLHA.trocar = () => casca('Perfis', `${D.pessoas.map(p => `<div class="li"><b class="t">${esc(p.nome)}</b>${p.id === ui.pid ? '<button data-a="editarPerfil">Editar perfil e metas</button>' : `<button data-a="mudar" data-x="${esc(p.id)}">Usar este</button>`}</div>`).join('')}<button data-a="novoPerfil">Criar outro perfil</button>${SO ? `${btInstalar()}<h3>Inteligência artificial</h3><p class="mut">${SI() ? 'Desligada. Ligue para usar foto do prato, descrição, personal, cardápio e ficha criada pela IA.' : `Ligada: ${esc(window.EVOLUA_IA.MODELOS[window.EVOLUA_IA.modelo()].nome)}. ${gastoIA()}`}</p><button class="${SI() ? 'go' : ''}" data-a="ia">${SI() ? 'Ligar a IA' : 'Ajustar a IA'}</button><h3>Seus dados</h3><p class="mut">Ficam só neste aparelho. Guarde uma cópia de vez em quando: limpar os dados do navegador apaga tudo.</p><button data-a="copia">Guardar uma cópia</button><button data-a="trazer">Trazer uma cópia</button>` : `<button data-a="copia">Copiar meus dados</button><label class="ck"><input type="checkbox" id="sobe" ${document.documentElement.classList.contains('sobe') ? 'checked' : ''}>Subir o menu, se algo cobrir a parte de baixo</label>${podeCheia ? `<label class="ck"><input type="checkbox" id="cheia" ${(LS.get('cheia') ?? matchMedia('(max-width:700px)').matches) ? 'checked' : ''}>Usar em tela cheia</label><label class="ck"><input type="checkbox" id="barras" ${comBarras() ? 'checked' : ''}>Manter visíveis as barras do telefone</label><button data-a="moldura">Mostrar moldura e caixa de edição do Claude</button>` : ''}<claude-share></claude-share>`}`)
+
+// ---------- IA com chave própria (versão independente) ----------
+const gastoIA = () => { const g = window.EVOLUA_IA.gasto(); return `Gasto estimado neste mês, neste aparelho: ${g && g < .01 ? 'menos de US$ 0,01' : 'US$ ' + g.toFixed(2).replace('.', ',')}.` }
+FOLHA.ia = d => {
+  const A = window.EVOLUA_IA, on = A.tem(), link = (u, t) => `<a href="${u}" target="_blank" rel="noopener" style="color:var(--act)">${t}</a>`
+  return casca('Inteligência artificial', `${on ? `<div class="box"><b>IA ligada</b><p>${gastoIA()}</p><small>O valor oficial está em ${link('https://platform.claude.com/usage', 'platform.claude.com')}.</small></div>` : `<p>A IA é paga por uso, com créditos comprados da Anthropic, a empresa do Claude. É separado da assinatura do Claude.</p>
+<div class="box g"><p><b>1.</b> Entre em ${link('https://platform.claude.com/settings/billing', 'platform.claude.com')} e compre créditos. O mínimo é US$ 5.</p><p><b>2.</b> Deixe a recarga automática desligada para nunca gastar além do que comprou.</p><p><b>3.</b> Em ${link('https://platform.claude.com/settings/keys', 'API keys')}, crie uma chave e copie.</p><p><b>4.</b> Cole a chave aqui.</p></div>`}
+${d.erro ? `<p class="warn" role="alert">${esc(d.erro)}</p>` : ''}
+${sel('m', 'Modelo', Object.entries(A.MODELOS).map(([k, v]) => [k, v.nome]))}
+<label>${on ? 'Trocar a chave (opcional)' : 'Chave'}<input type="password" data-k="chave" id="k-chave" value="${esc(d.chave)}" placeholder="sk-ant-..." autocomplete="off" autocapitalize="off" spellcheck="false"></label>
+<p class="mut">A chave fica só neste aparelho e não entra na cópia dos dados. Não mande a chave a ninguém: quem tem a chave gasta os seus créditos. Fotos, perguntas e seu perfil vão para a Anthropic quando você usa a IA.</p>
+${on ? '<button class="txt del" data-a="desligaIA">Desligar a IA e apagar a chave</button>' : ''}`, `<button class="go" data-a="salvarIA" ${d.busy ? 'disabled' : ''}>${d.busy ? 'Testando…' : on ? 'Salvar' : 'Testar e ligar'}</button>`)
+}
+Object.assign(acoes, {
+  ia() { ui.sheet = { k: 'ia', d: { chave: '', m: window.EVOLUA_IA.modelo(), erro: '' } }; abre() },
+  async salvarIA() {
+    const A = window.EVOLUA_IA, d = ui.sheet.d, c = d.chave.trim(); d.erro = ''
+    if (!c && A.tem()) { A.troca(d.m); fecha(); return toast('Modelo salvo.') }
+    if (!/^sk-ant-[\w-]{20,}$/.test(c)) { d.erro = 'A chave começa com sk-ant-. Copie a chave inteira e cole de novo.'; return abre() }
+    d.busy = 1; abre()
+    try { await A.liga(c, d.m); if (ui.sheet?.d === d) fecha(); else pinta(); toast('IA ligada.') } catch (e) { d.erro = e.code === 'chave_invalida' ? 'A Anthropic não aceitou essa chave. Confira se copiou inteira ou crie outra.' : erroIA(e); d.busy = 0; if (ui.sheet?.d === d) abre() }
+  },
+  desligaIA() { window.EVOLUA_IA.desliga(); fecha(); toast('IA desligada e chave apagada deste aparelho.') }
+})
 
 // ---------- cópia dos dados ----------
 const COLS = ['refeicoes', 'treinos', 'pesos', 'agua', 'planos', 'conversas']

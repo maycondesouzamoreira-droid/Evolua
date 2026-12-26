@@ -32,7 +32,7 @@
     idb = await req(a); await carrega(); canal && (canal.onmessage = () => carrega().then(avisa)); navigator.storage?.persist?.().catch(() => {})
     return { doc, collection: p => col(p) }
   })()
-  window.claude = { use: n => n === 'db' ? pronto : Promise.resolve(null) }
+  window.claude = { use: n => n === 'db' ? pronto : Promise.resolve(n === 'sample' ? window.EVOLUA_IA.sample : null) }
   addEventListener('beforeinstallprompt', e => { e.preventDefault(); window.EVOLUA_INSTALAR = e; dispatchEvent(new Event('evolua-instalar')) })
   addEventListener('appinstalled', () => { window.EVOLUA_INSTALAR = null; dispatchEvent(new Event('evolua-instalar')) })
   navigator.serviceWorker?.register('sw.js').catch(() => {})
