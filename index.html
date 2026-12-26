@@ -1,0 +1,13 @@
+<!DOCTYPE html>
+<html lang="pt-BR"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Evolua</title><meta name="theme-color" content="#a3123f"><meta name="robots" content="noindex">
+<link rel="manifest" href="manifest.webmanifest"><link rel="icon" href="icone-192.png"><link rel="apple-touch-icon" href="icone-192.png">
+<style>*{box-sizing:border-box}body{margin:0;min-height:100vh;display:grid;place-content:center;justify-items:center;gap:20px;padding:24px;background:#a3123f;color:#fff;font:17px/1.5 system-ui,sans-serif;text-align:center}img{width:150px;border-radius:34px;box-shadow:0 0 0 2px #ffffff33}h1{margin:0;font-size:40px}p{margin:0;max-width:320px}button{border:0;border-radius:14px;background:#ffc72e;color:#2a0b16;font:700 20px system-ui;padding:16px 40px}a{color:#fff}[hidden]{display:none}</style></head><body>
+<img src="icone-512.png" alt=""><h1>Evolua</h1><button id="b" hidden>Instalar</button>
+<p id="p">No Chrome, toque em ⋮, depois em “Instalar e criar atalho” e em “Instalar”.</p><a href="abrir.html">Abrir sem instalar</a>
+<script>
+let ev; const b = document.getElementById('b'), p = document.getElementById('p')
+addEventListener('beforeinstallprompt', e => { e.preventDefault(); ev = e; b.hidden = false; p.hidden = true })
+b.onclick = async () => { ev.prompt(); await ev.userChoice; b.hidden = true }
+addEventListener('appinstalled', () => { b.hidden = true; p.hidden = false; p.textContent = 'Instalado! Abra o Evolua pela tela inicial.' })
+</script></body></html>
